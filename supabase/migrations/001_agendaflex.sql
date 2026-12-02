@@ -126,6 +126,9 @@ CREATE TABLE IF NOT EXISTS whatsapp_mensagens (
   estado TEXT NOT NULL CHECK (estado IN ('Aguardando Confirmação', 'Confirmado', 'Cancelado')),
   conteudo TEXT NOT NULL,
   direcao TEXT NOT NULL CHECK (direcao IN ('enviada', 'recebida')),
+  wamid TEXT NULL,
+  entrega TEXT NULL,
+  erro TEXT NULL,
   created_at TEXT NOT NULL
 );
 

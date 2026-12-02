@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import {
   carregarRecursos,
-  dataBr,
   faixasOcupadas,
   garantirExpediente,
   garantirSemChoque,
@@ -22,6 +21,8 @@ import {
   separarDataHora,
 } from '../horarios.ts';
 import { extraSchema, novoAgendamentoSchema, statusAgendamentoSchema } from '../validacao.ts';
+import type { ClienteWhatsapp } from '../whatsapp/cliente.ts';
+import { enviarPedidoConfirmacao } from '../whatsapp/fluxo.ts';
 
 const CONSULTA_AGENDAMENTOS = `
   SELECT a.*,
@@ -63,7 +64,7 @@ async function comExtras(banco: Banco, agendamentos: Linha[]): Promise<Linha[]> 
   }));
 }
 
-export function rotasAgendamentos(banco: Banco): Router {
+export function rotasAgendamentos(banco: Banco, whatsapp: ClienteWhatsapp): Router {
   const router = Router();
 
   // Horários livres para um profissional + local + procedimento em uma data
@@ -157,19 +158,6 @@ export function rotasAgendamentos(banco: Banco): Router {
           ],
         );
 
-        // Mensagem automática de confirmação (integração WhatsApp simulada)
-        const primeiroNome = String(r.cliente.nome).split(' ')[0];
-        await tx.executar(
-          `INSERT INTO whatsapp_mensagens (id, agendamento_id, telefone, estado, conteudo, direcao, created_at)
-           VALUES (?, ?, ?, 'Aguardando Confirmação', ?, 'enviada', ?)`,
-          [
-            crypto.randomUUID(), id, r.cliente.whatsapp,
-            `Olá, ${primeiroNome}! Seu horário de ${r.procedimento.nome} ficou para ${dataBr(data)} às ${hora}. ` +
-              'Responda 1 para confirmar ou 2 para cancelar.',
-            agora,
-          ],
-        );
-
         await auditar(tx, {
           usuario: operador(req),
           acao: 'CRIACAO_AGENDAMENTO',
@@ -181,7 +169,13 @@ export function rotasAgendamentos(banco: Banco): Router {
         return { ok: true, id, data_hora_inicio: inicioIso, data_hora_fim: fimIso };
       });
 
-      res.status(201).json(criado);
+      // Pedido de confirmação pelo WhatsApp, depois de gravar: uma falha no envio não desfaz o agendamento
+      const envio = await enviarPedidoConfirmacao(banco, whatsapp, criado.id).catch((erro: any) => ({
+        entrega: 'falhou' as const,
+        erro: String(erro?.message ?? erro),
+      }));
+
+      res.status(201).json({ ...criado, whatsapp: envio });
     }),
   );
 

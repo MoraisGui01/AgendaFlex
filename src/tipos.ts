@@ -114,7 +114,23 @@ export interface MensagemWhatsapp {
   estado: EstadoWhatsapp;
   conteudo: string;
   direcao: 'enviada' | 'recebida';
+  /** Situação na WhatsApp Cloud API (nulo nas mensagens recebidas). */
+  entrega: EntregaWhatsapp | null;
+  erro: string | null;
   created_at: string;
+}
+
+export type EntregaWhatsapp = 'simulada' | 'enviada' | 'entregue' | 'lida' | 'falhou';
+
+export interface ResultadoEnvioWhatsapp {
+  entrega: EntregaWhatsapp;
+  erro?: string;
+}
+
+export interface StatusWhatsapp {
+  modo: 'real' | 'simulado';
+  template: string | null;
+  webhook: boolean;
 }
 
 export interface LogAuditoria {

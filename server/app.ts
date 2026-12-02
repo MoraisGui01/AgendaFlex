@@ -8,12 +8,22 @@ import { rotasListaEspera } from './rotas/listaEspera.ts';
 import { rotasRelatorios } from './rotas/relatorios.ts';
 import { rotasSessao } from './rotas/sessao.ts';
 import { rotasWhatsapp } from './rotas/whatsapp.ts';
+import { rotasWebhookWhatsapp } from './rotas/whatsappWebhook.ts';
+import { type ClienteWhatsapp, criarClienteWhatsapp } from './whatsapp/cliente.ts';
 
 /**
- * Monta a API. A autenticação pode ser trocada nos testes.
+ * Monta a API. A autenticação e o cliente do WhatsApp podem ser trocados nos testes.
  */
-export function criarApi(banco: Banco, autenticacao: RequestHandler = exigirLogin) {
+export function criarApi(
+  banco: Banco,
+  autenticacao: RequestHandler = exigirLogin,
+  whatsapp: ClienteWhatsapp = criarClienteWhatsapp(),
+) {
   const app = express();
+
+  // Webhook da Meta: público e antes do express.json, pois precisa do corpo bruto para validar a assinatura
+  app.use('/api/whatsapp/webhook', rotasWebhookWhatsapp(banco, whatsapp));
+
   app.use(express.json({ limit: '100kb' }));
 
   // Rota pública usada para saber se o servidor está no ar
@@ -26,9 +36,9 @@ export function criarApi(banco: Banco, autenticacao: RequestHandler = exigirLogi
   api.use(autenticacao);
   api.use(rotasSessao(banco));
   api.use(rotasCadastros(banco));
-  api.use(rotasAgendamentos(banco));
+  api.use(rotasAgendamentos(banco, whatsapp));
   api.use(rotasListaEspera(banco));
-  api.use(rotasWhatsapp(banco));
+  api.use(rotasWhatsapp(banco, whatsapp));
   api.use(rotasRelatorios(banco));
   api.use((_req, res) => {
     res.status(404).json({ error: 'Rota não encontrada.' });

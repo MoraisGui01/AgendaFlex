@@ -5,6 +5,7 @@ import { criarApi } from '../server/app.ts';
 import { abrirBanco, abrirBancoMemoria, type Banco, paraParametrosPostgres } from '../server/banco/conexao.ts';
 import { criarEsquema, TABELAS } from '../server/banco/esquema.ts';
 import { popularSeVazio } from '../server/banco/semente.ts';
+import { configDoAmbiente, criarClienteWhatsapp } from '../server/whatsapp/cliente.ts';
 
 /**
  * Testes da API com um usuário fixo no lugar do login Google.
@@ -33,10 +34,16 @@ before(async () => {
   }
   await criarEsquema(banco);
   await popularSeVazio(banco);
-  app = criarApi(banco, (req, _res, next) => {
-    req.usuario = { uid: 'teste', email: 'teste@exemplo.com', nome: 'Usuário de Teste' };
-    next();
-  });
+  // WhatsApp sem credenciais (modo simulado), mesmo que o .env local tenha as variáveis
+  const whatsappSimulado = criarClienteWhatsapp(configDoAmbiente({}));
+  app = criarApi(
+    banco,
+    (req, _res, next) => {
+      req.usuario = { uid: 'teste', email: 'teste@exemplo.com', nome: 'Usuário de Teste' };
+      next();
+    },
+    whatsappSimulado,
+  );
 });
 
 after(async () => {
