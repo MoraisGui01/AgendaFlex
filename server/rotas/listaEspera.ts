@@ -36,20 +36,25 @@ export function rotasListaEspera(banco: Banco): Router {
     rota(async (req, res) => {
       const dados = validar(listaEsperaSchema, req.body);
 
-      const verificacoes: Array<[string, string, string]> = [
-        ['clientes', dados.cliente_id, 'Cliente'],
-        ['profissionais', dados.profissional_id, 'Profissional'],
-        ['procedimentos', dados.procedimento_id, 'Procedimento'],
-        ['locais', dados.local_id, 'Local'],
-      ];
-      for (const [tabela, id, nome] of verificacoes) {
-        const existe = await banco.um(`SELECT id FROM ${tabela} WHERE id = ? AND deleted_at IS NULL`, [id]);
-        if (!existe) throw naoEncontrado(`${nome} não encontrado.`);
-      }
-
       const id = crypto.randomUUID();
       const agora = new Date().toISOString();
+
+      // Verificar e gravar na mesma transação: um cadastro arquivado no meio do caminho não entra na lista
       await banco.transacao(async (tx) => {
+        const verificacoes: Array<[string, string, string]> = [
+          ['clientes', dados.cliente_id, 'Cliente'],
+          ['profissionais', dados.profissional_id, 'Profissional'],
+          ['procedimentos', dados.procedimento_id, 'Procedimento'],
+          ['locais', dados.local_id, 'Local'],
+        ];
+        for (const [tabela, idCadastro, nome] of verificacoes) {
+          const existe = await tx.um(`SELECT id FROM ${tabela} WHERE id = ? AND clinica_id = ? AND deleted_at IS NULL`, [
+            idCadastro,
+            CLINICA_ID,
+          ]);
+          if (!existe) throw naoEncontrado(`${nome} não encontrado.`);
+        }
+
         await tx.executar(
           `INSERT INTO lista_espera (id, clinica_id, cliente_id, profissional_id, procedimento_id, local_id, data_desejada, observacoes, status, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'aguardando', ?)`,
@@ -73,10 +78,12 @@ export function rotasListaEspera(banco: Banco): Router {
     '/lista-espera/:id/status',
     rota(async (req, res) => {
       const { status } = validar(statusListaEsperaSchema, req.body);
-      const atual = await banco.um(`SELECT * FROM lista_espera WHERE id = ? AND clinica_id = ?`, [req.params.id, CLINICA_ID]);
-      if (!atual) throw naoEncontrado('Pedido da lista de espera não encontrado.');
 
+      // Leitura do status anterior dentro da transação, para a auditoria registrar o valor certo
       await banco.transacao(async (tx) => {
+        const atual = await tx.um(`SELECT * FROM lista_espera WHERE id = ? AND clinica_id = ?`, [req.params.id, CLINICA_ID]);
+        if (!atual) throw naoEncontrado('Pedido da lista de espera não encontrado.');
+
         await tx.executar(`UPDATE lista_espera SET status = ? WHERE id = ?`, [status, atual.id]);
         await auditar(tx, {
           usuario: operador(req),

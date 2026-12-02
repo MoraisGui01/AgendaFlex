@@ -377,7 +377,7 @@ já ocupado.
 | --- | --- | --- |
 | **Fila / mutex com Promises** | `criarFila()` | Encadeia as transações de escrita do processo, uma de cada vez. |
 | **Bloqueio pessimista** | `BEGIN IMMEDIATE` (SQLite), `pg_advisory_xact_lock(4242)` (PostgreSQL) | Impede que duas instâncias reservem o mesmo horário ao mesmo tempo. |
-| **Verificar e gravar na mesma transação** | rotas de agendamento | A checagem de choque e o `INSERT` ficam na mesma transação travada. |
+| **Verificar e gravar na mesma transação** | rotas de agendamento e de lista de espera | A checagem de choque e o `INSERT` ficam na mesma transação travada. |
 | **Restrição de exclusão** | `EXCLUDE USING gist` (Supabase) | O banco recusa sobreposição mesmo se a gravação vier de fora do servidor; o erro `23P01` vira 409. |
 
 ### 6.6 Segurança e conformidade (LGPD)
@@ -410,7 +410,7 @@ já ocupado.
 | Arquivo | Tipo | O que cobre |
 | --- | --- | --- |
 | `tests/horarios.test.ts` | Unitário | Conversão de horas, sobreposição, expediente, intervalo e slots livres. |
-| `tests/api.test.ts` | Integração | CRUD de cadastro, validação, disponibilidade e choque de horário, expediente e vínculo profissional–procedimento, procedimento extra, cancelamento pelo WhatsApp, relatório e auditoria, conversão de parâmetros para o PostgreSQL. |
+| `tests/api.test.ts` | Integração | CRUD de cadastro, validação, disponibilidade e choque de horário, expediente e vínculo profissional–procedimento, procedimento extra, cancelamento pelo WhatsApp, lista de espera, relatório e auditoria, conversão de parâmetros para o PostgreSQL. |
 
 Os testes de API usam `abrirBancoMemoria()` (SQLite `:memory:`) e trocam o middleware de login por
 um que preenche `req.usuario`. Essa troca só é possível porque `criarApi` recebe a autenticação
@@ -450,14 +450,12 @@ docker rm -f pg-teste
 
 Observações encontradas durante a análise do código, úteis para a evolução do projeto:
 
-1. **Lista de espera**: `POST` e `PATCH /lista-espera` fazem as verificações de existência fora da
-   transação, diferente das rotas de agendamento.
-2. **Filtros de cadastro em memória**: `GET /api/{cadastro}` carrega todas as linhas e filtra no
+1. **Filtros de cadastro em memória**: `GET /api/{cadastro}` carrega todas as linhas e filtra no
    JavaScript. Funciona para uma clínica, mas não escala para volumes grandes.
-3. **Fila por processo**: `criarFila()` serializa escritas só dentro de um processo; entre instâncias,
+2. **Fila por processo**: `criarFila()` serializa escritas só dentro de um processo; entre instâncias,
    a proteção vem do `pg_advisory_xact_lock` e das restrições `EXCLUDE` do Supabase. Com SQLite, use uma instância só.
-4. **`CLINICA_ID` fixo**: para atender várias clínicas, seria preciso uma tabela usuário → clínica,
+3. **`CLINICA_ID` fixo**: para atender várias clínicas, seria preciso uma tabela usuário → clínica,
    filtrar por ela nas rotas e tirar a constante.
-5. **Pooler do Supabase**: prefira o *Session pooler* (porta 5432). O *Transaction pooler* (porta 6543)
+4. **Pooler do Supabase**: prefira o *Session pooler* (porta 5432). O *Transaction pooler* (porta 6543)
    deve funcionar, porque a trava é por transação e o `pg` não usa comandos preparados com nome,
    mas não foi testado.

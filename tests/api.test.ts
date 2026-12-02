@@ -126,6 +126,34 @@ describe(`API do AgendaFlex (${URL_TESTE ? 'Supabase/PostgreSQL' : 'SQLite'})`, 
     assert.ok(logs.body.some((l: { acao: string }) => l.acao === 'CRIACAO_AGENDAMENTO'));
   });
 
+  it('inscreve na lista de espera e muda o status com auditoria', async () => {
+    const pedido = { cliente_id: 'cli-07', profissional_id: 'prof-ana', procedimento_id: 'proc-laser', local_id: 'loc-centro-proc', data_desejada: DIA };
+    const criado = await request(app).post('/api/lista-espera').send(pedido).expect(201);
+    assert.equal(criado.body.status, 'aguardando');
+
+    await request(app).patch(`/api/lista-espera/${criado.body.id}/status`).send({ status: 'atendido' }).expect(200);
+    const atendidos = await request(app).get('/api/lista-espera').query({ status: 'atendido' }).expect(200);
+    assert.ok(atendidos.body.some((p: { id: string }) => p.id === criado.body.id));
+
+    const logs = await request(app).get('/api/logs-auditoria').query({ limit: 200 }).expect(200);
+    const log = logs.body.find((l: { acao: string; entidade_id: string }) => l.acao === 'LISTA_ESPERA_ATENDIDO' && l.entidade_id === criado.body.id);
+    assert.deepEqual(JSON.parse(log.detalhes), { anterior: 'aguardando', novo: 'atendido' });
+
+    await request(app).patch('/api/lista-espera/nao-existe/status').send({ status: 'cancelado' }).expect(404);
+  });
+
+  it('recusa lista de espera com cadastro arquivado e não grava nada', async () => {
+    const cliente = await request(app).post('/api/clientes').send({ nome: 'Cliente Arquivado', whatsapp: '(62) 99999-0000', nascimento: '1990-01-01' }).expect(201);
+    await request(app).delete(`/api/clientes/${cliente.body.id}`).expect(200);
+
+    const pedido = { cliente_id: cliente.body.id, profissional_id: 'prof-ana', procedimento_id: 'proc-laser', local_id: 'loc-centro-proc', data_desejada: DIA };
+    const resposta = await request(app).post('/api/lista-espera').send(pedido).expect(404);
+    assert.match(resposta.body.error, /Cliente/);
+
+    const lista = await request(app).get('/api/lista-espera').expect(200);
+    assert.ok(!lista.body.some((p: { cliente_id: string }) => p.cliente_id === cliente.body.id));
+  });
+
   it('o banco recusa sobreposição gravada fora da API (só Supabase)', { skip: !URL_TESTE }, async () => {
     const inserir = (id: string, local: string) =>
       banco.executar(
