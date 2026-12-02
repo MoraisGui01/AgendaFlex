@@ -1,20 +1,36 @@
-import crypto from 'node:crypto';
 import { Router } from 'express';
-import { dataBr, garantirSemChoque } from '../agenda.ts';
 import { operador } from '../auth.ts';
 import { auditar } from '../auditoria.ts';
 import type { Banco } from '../banco/conexao.ts';
 import { naoEncontrado, rota, validar } from '../http.ts';
-import { separarDataHora } from '../horarios.ts';
 import { estadoWhatsappSchema } from '../validacao.ts';
+import type { ClienteWhatsapp } from '../whatsapp/cliente.ts';
+import {
+  aplicarResposta,
+  carregarAgendamento,
+  enviarPedidoConfirmacao,
+  registrarMensagem,
+  textoRetorno,
+} from '../whatsapp/fluxo.ts';
 
 /**
- * Simulação da integração com o WhatsApp.
- * Em produção, o webhook do provedor (ver supabase/functions/whatsapp-webhook) faria esta mesma transição
- * quando o cliente responde "1" (confirmar) ou "2" (cancelar).
+ * Rotas do painel do WhatsApp (com login).
+ * As respostas reais dos clientes chegam pelo webhook (rotas/whatsappWebhook.ts).
  */
-export function rotasWhatsapp(banco: Banco): Router {
+export function rotasWhatsapp(banco: Banco, whatsapp: ClienteWhatsapp): Router {
   const router = Router();
+
+  // Diz ao painel se a API real está configurada ou se o sistema está no modo simulado
+  router.get(
+    '/whatsapp/status',
+    rota(async (_req, res) => {
+      res.json({
+        modo: whatsapp.ativo ? 'real' : 'simulado',
+        template: whatsapp.config.template || null,
+        webhook: Boolean(whatsapp.config.verifyToken && whatsapp.config.appSecret),
+      });
+    }),
+  );
 
   router.get(
     '/whatsapp/mensagens',
@@ -31,57 +47,58 @@ export function rotasWhatsapp(banco: Banco): Router {
     }),
   );
 
+  // Reenvia o pedido de confirmação ao cliente (de verdade, se a API estiver configurada)
+  router.post(
+    '/whatsapp/lembrete/:id',
+    rota(async (req, res) => {
+      const ag = await carregarAgendamento(banco, req.params.id);
+      if (!ag) throw naoEncontrado('Agendamento não encontrado.');
+
+      const resultado = await enviarPedidoConfirmacao(banco, whatsapp, ag.id, true);
+      await banco.transacao((tx) =>
+        auditar(tx, {
+          usuario: operador(req),
+          acao: 'WHATSAPP_LEMBRETE',
+          entidade: 'agendamentos',
+          entidade_id: ag.id,
+          detalhes: { cliente: ag.cliente_nome, entrega: resultado.entrega, erro: resultado.erro },
+        }),
+      );
+      res.json({ ok: resultado.entrega !== 'falhou', ...resultado });
+    }),
+  );
+
+  /**
+   * Registra manualmente a resposta do cliente (ex.: ele confirmou por telefone)
+   * ou, no modo simulado, faz o papel do cliente.
+   */
   router.post(
     '/whatsapp/simular',
     rota(async (req, res) => {
       const { agendamento_id, novo_estado } = validar(estadoWhatsappSchema, req.body);
 
+      if (novo_estado === 'Aguardando Confirmação') {
+        const resultado = await enviarPedidoConfirmacao(banco, whatsapp, agendamento_id, true);
+        const ag = await carregarAgendamento(banco, agendamento_id);
+        return res.json({ ok: true, agendamento_id, whatsapp_status: ag?.whatsapp_status, status: ag?.status, ...resultado });
+      }
+
       const resultado = await banco.transacao(async (tx) => {
-        const ag = await tx.um(
-          `SELECT a.*, c.nome AS cliente_nome, c.whatsapp AS cliente_whatsapp, p.nome AS procedimento_nome
-           FROM agendamentos a
-           JOIN clientes c ON c.id = a.cliente_id
-           JOIN procedimentos p ON p.id = a.procedimento_id
-           WHERE a.id = ? AND a.deleted_at IS NULL`,
-          [agendamento_id],
-        );
+        const ag = await carregarAgendamento(tx, agendamento_id);
         if (!ag) throw naoEncontrado('Agendamento não encontrado.');
 
-        // Cancelar pelo WhatsApp libera o horário; responder de novo num cancelado tenta reativar
-        let novoStatus = ag.status;
-        if (novo_estado === 'Cancelado') novoStatus = 'cancelado';
-        else if (ag.status === 'cancelado') novoStatus = 'agendado';
-
-        if (ag.status === 'cancelado' && novoStatus === 'agendado') {
-          await garantirSemChoque(
-            tx,
-            { profissional_id: ag.profissional_id, local_id: ag.local_id, inicio: ag.data_hora_inicio, fim: ag.data_hora_fim, ignorarId: ag.id },
-            'O horário já foi ocupado por outro cliente.',
-          );
-        }
-
-        await tx.executar(`UPDATE agendamentos SET whatsapp_status = ?, status = ? WHERE id = ?`, [novo_estado, novoStatus, ag.id]);
-
-        const { data, hora } = separarDataHora(ag.data_hora_inicio);
-        const conteudo = {
-          Confirmado: `✅ Presença confirmada para ${ag.procedimento_nome} em ${dataBr(data)} às ${hora}.`,
-          Cancelado: '❌ Agendamento cancelado pelo cliente. O horário foi liberado na agenda.',
-          'Aguardando Confirmação': `🔔 Lembrete: confirme seu horário de ${ag.procedimento_nome} em ${dataBr(data)} às ${hora}.`,
-        }[novo_estado];
-
-        await tx.executar(
-          `INSERT INTO whatsapp_mensagens (id, agendamento_id, telefone, estado, conteudo, direcao, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          [
-            crypto.randomUUID(), ag.id, ag.cliente_whatsapp, novo_estado, conteudo,
-            novo_estado === 'Aguardando Confirmação' ? 'enviada' : 'recebida',
-            new Date().toISOString(),
-          ],
-        );
-
+        const novoStatus = await aplicarResposta(tx, ag, novo_estado);
+        await registrarMensagem(tx, {
+          agendamento_id: ag.id,
+          telefone: ag.cliente_whatsapp,
+          estado: novo_estado,
+          conteudo: whatsapp.ativo ? `Registrado pela recepção: ${novo_estado.toLowerCase()}.` : textoRetorno(novo_estado, ag),
+          direcao: 'recebida',
+          entrega: whatsapp.ativo ? null : 'simulada',
+        });
         await auditar(tx, {
           usuario: `WhatsApp (${operador(req)})`,
-          acao: `WHATSAPP_${novo_estado.toUpperCase().replace(/\s+/g, '_')}`,
+          acao: `WHATSAPP_${novo_estado.toUpperCase()}`,
           entidade: 'agendamentos',
           entidade_id: ag.id,
           detalhes: { cliente: ag.cliente_nome, novo_estado },

@@ -2,7 +2,7 @@
 
 Sistema web de gestão de clínicas: cadastro de **locais, profissionais, clientes e procedimentos**,
 **agenda sem conflitos de horário**, controle do **atendimento**, **lista de espera**, confirmação
-pelo **WhatsApp** (simulada), **relatórios** e **auditoria** em conformidade com a **LGPD**.
+pelo **WhatsApp** (Cloud API da Meta, com modo simulado), **relatórios** e **auditoria** em conformidade com a **LGPD**.
 
 ## Funcionalidades
 
@@ -57,7 +57,8 @@ server/
   validacao.ts            esquemas Zod
   auditoria.ts            gravação do log de auditoria
   banco/                  conexão SQLite/PostgreSQL, tabelas e dados de demonstração
-  rotas/                  cadastros, agendamentos, lista de espera, WhatsApp, relatórios e sessão
+  rotas/                  cadastros, agendamentos, lista de espera, WhatsApp (painel e webhook), relatórios e sessão
+  whatsapp/               cliente da WhatsApp Cloud API e regras da confirmação
 src/
   paginas/                telas
   layout/                 menu lateral, cabeçalho e painel do WhatsApp
@@ -65,7 +66,7 @@ src/
   auth/  lib/             login, chamadas à API e formatação
 tests/                    testes das regras de horário e da API
 scripts/                  gerador da migração do Supabase
-supabase/                 migração gerada (RLS + restrições) e webhook do WhatsApp
+supabase/                 migração gerada (RLS + restrições) e webhook antigo do WhatsApp
 ```
 
 Arquitetura, padrões de projeto e convenções: veja [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
@@ -106,8 +107,55 @@ WhatsApp (`service_role`) acessam o banco.
 Se preferir criar o banco antes, rode `npm run supabase:sql` e aplique
 `supabase/migrations/001_agendaflex.sql` pelo SQL Editor ou com `supabase db push`.
 
-Para receber respostas reais do WhatsApp, publique a função `supabase/functions/whatsapp-webhook`
-(`supabase functions deploy whatsapp-webhook`) e defina o segredo `WHATSAPP_WEBHOOK_SECRET`.
+As respostas reais do WhatsApp chegam pelo próprio servidor (veja a seção **WhatsApp**).
+A função `supabase/functions/whatsapp-webhook` é a alternativa anterior, para provedores que enviam
+`{ agendamento_id, resposta }`: publique com `supabase functions deploy whatsapp-webhook` e defina o
+segredo `WHATSAPP_WEBHOOK_SECRET`.
+
+## WhatsApp
+
+A confirmação usa a **WhatsApp Cloud API** oficial da Meta. Sem as variáveis `WHATSAPP_*`, o sistema
+fica no **modo simulado**: as mensagens só são registradas e o painel do WhatsApp faz o papel do cliente.
+
+### Como funciona
+
+1. Ao criar um agendamento, o cliente recebe o pedido de confirmação (template aprovado).
+2. Ele responde **1** / **sim** / **confirmar** ou **2** / **não** / **cancelar** (botões de resposta rápida também valem).
+3. A Meta chama o webhook `POST /api/whatsapp/webhook`. O sistema acha o agendamento pela mensagem
+   respondida ou, se não houver, pelo próximo agendamento pendente daquele telefone.
+4. Confirmar marca o agendamento como **Confirmado**. Cancelar cancela e libera o horário.
+   O cliente recebe uma resposta automática e tudo vai para a auditoria.
+5. O painel mostra se cada mensagem foi enviada, entregue, lida ou falhou. **Lembrar** reenvia o pedido.
+
+### Configuração
+
+1. Em [developers.facebook.com](https://developers.facebook.com/apps), crie um app do tipo **Business** e adicione o produto **WhatsApp**.
+2. Em **WhatsApp → API Setup**, copie o **Phone number ID** e o **token**. O token temporário dura 24 h;
+   para uso contínuo, gere um token permanente de **System User** no Meta Business Suite.
+   Com o número de teste da Meta, só é possível enviar para até 5 números cadastrados nessa mesma tela.
+3. Em **WhatsApp Manager → Modelos de mensagem**, crie um template da categoria **Utilidade**, idioma
+   **Português (BR)**, com este corpo:
+
+   ```text
+   Olá, {{1}}! Seu horário de {{2}} ficou para {{3}} às {{4}}. Responda 1 para confirmar ou 2 para cancelar.
+   ```
+
+   ({{1}} nome, {{2}} procedimento, {{3}} data, {{4}} hora). Opcionalmente, adicione os botões de resposta
+   rápida **Confirmar** e **Cancelar**. Aguarde a aprovação e informe o nome em `WHATSAPP_TEMPLATE`.
+4. Em **WhatsApp → Configuration → Webhook**, informe a URL `https://SEU-DOMINIO/api/whatsapp/webhook`,
+   o mesmo `WHATSAPP_VERIFY_TOKEN` do `.env`, e assine o campo **messages**.
+   Rodando local, exponha a porta 3000 com um túnel HTTPS (ex.: `ngrok http 3000` ou `cloudflared tunnel --url http://localhost:3000`).
+5. Copie o **App Secret** (App settings → Basic) para `WHATSAPP_APP_SECRET`. Sem ele, o webhook recusa todas as chamadas.
+
+| Variável | Uso |
+| --- | --- |
+| `WHATSAPP_TOKEN` | Token de acesso da Graph API |
+| `WHATSAPP_PHONE_NUMBER_ID` | Número remetente |
+| `WHATSAPP_VERIFY_TOKEN` | Verificação do webhook (texto escolhido por você) |
+| `WHATSAPP_APP_SECRET` | Valida a assinatura `X-Hub-Signature-256` das chamadas da Meta |
+| `WHATSAPP_TEMPLATE` | Template do pedido de confirmação. Vazio = texto livre, que a Meta só entrega se o cliente escreveu nas últimas 24 h |
+| `WHATSAPP_TEMPLATE_IDIOMA` | Padrão `pt_BR` |
+| `WHATSAPP_API_VERSAO` | Padrão `v23.0` |
 
 ## Scripts
 

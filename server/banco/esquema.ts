@@ -146,6 +146,9 @@ export function sqlTabelas(tipo: Banco['tipo']): string {
       estado TEXT NOT NULL CHECK (estado IN ${estadosWhatsapp}),
       conteudo TEXT NOT NULL,
       direcao TEXT NOT NULL CHECK (direcao IN ('enviada', 'recebida')),
+      wamid TEXT NULL,
+      entrega TEXT NULL,
+      erro TEXT NULL,
       created_at TEXT NOT NULL
     );
 
@@ -210,5 +213,23 @@ export async function criarEsquema(banco: Banco): Promise<void> {
   await banco.script(sqlTabelas(banco.tipo));
   if (banco.tipo === 'postgres') {
     await banco.script(sqlExtrasSupabase());
+  }
+
+  // Colunas da WhatsApp Cloud API (wamid, entrega, erro): bancos criados antes delas ganham as colunas aqui.
+  // O índice fica fora de sqlTabelas porque, num banco antigo, a coluna ainda não existe naquele ponto.
+  for (const coluna of ['wamid', 'entrega', 'erro']) {
+    await garantirColuna(banco, 'whatsapp_mensagens', coluna, 'TEXT NULL');
+  }
+  await banco.script(`CREATE INDEX IF NOT EXISTS idx_whatsapp_wamid ON whatsapp_mensagens(wamid);`);
+}
+
+async function garantirColuna(banco: Banco, tabela: string, coluna: string, definicao: string): Promise<void> {
+  if (banco.tipo === 'postgres') {
+    await banco.script(`ALTER TABLE ${tabela} ADD COLUMN IF NOT EXISTS ${coluna} ${definicao};`);
+    return;
+  }
+  const colunas = await banco.todos<{ name: string }>(`PRAGMA table_info(${tabela})`);
+  if (!colunas.some((c) => c.name === coluna)) {
+    await banco.script(`ALTER TABLE ${tabela} ADD COLUMN ${coluna} ${definicao};`);
   }
 }

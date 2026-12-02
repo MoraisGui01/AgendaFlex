@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { api, mensagemDeErro } from '@/lib/api';
 import { cn, formatarDuracao, formatarMoeda, hojeIso } from '@/lib/formato';
 import { useDados } from '@/lib/useDados';
-import type { Cliente, HorarioLivre, Local, PedidoEspera, Procedimento, Profissional } from '@/tipos';
+import type { Cliente, HorarioLivre, Local, PedidoEspera, Procedimento, Profissional, ResultadoEnvioWhatsapp } from '@/tipos';
 import { AreaTexto, Botao, Campo, Carregando, Entrada, Modal, Selecao } from '@/ui/componentes';
 
 interface Props {
@@ -80,7 +80,7 @@ export function NovoAgendamento({ dataInicial, pedido, aoFechar, aoSalvar }: Pro
     if (!horario) return toast.error('Escolha um horário livre.');
     setSalvando(true);
     try {
-      await api.post('/api/agendamentos', {
+      const criado = await api.post<{ whatsapp?: ResultadoEnvioWhatsapp }>('/api/agendamentos', {
         cliente_id: form.cliente_id,
         profissional_id: form.profissional_id,
         procedimento_id: form.procedimento_id,
@@ -90,7 +90,14 @@ export function NovoAgendamento({ dataInicial, pedido, aoFechar, aoSalvar }: Pro
         origem: pedido ? 'lista_espera' : 'recepcao',
       });
       if (pedido) await api.patch(`/api/lista-espera/${pedido.id}/status`, { status: 'atendido' });
-      toast.success('Agendamento criado. A confirmação foi enviada pelo WhatsApp.');
+      const envio = criado?.whatsapp;
+      if (envio?.entrega === 'falhou') {
+        toast.warning(`Agendamento criado, mas o WhatsApp não foi enviado: ${envio.erro ?? 'erro desconhecido'}`);
+      } else if (envio?.entrega === 'simulada') {
+        toast.success('Agendamento criado. Confirmação registrada (WhatsApp em modo simulado).');
+      } else {
+        toast.success('Agendamento criado. A confirmação foi enviada pelo WhatsApp.');
+      }
       aoSalvar();
     } catch (erro) {
       toast.error(mensagemDeErro(erro));
