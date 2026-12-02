@@ -4,15 +4,31 @@ export class ErroApi extends Error {
   constructor(
     mensagem: string,
     public readonly status: number,
+    /** Código estável devolvido pelo servidor (ex.: SEM_ACESSO_ORGANIZACAO) */
+    public readonly codigo?: string,
   ) {
     super(mensagem);
   }
+}
+
+// Organização escolhida: vai em toda chamada no cabeçalho X-Organizacao-Id
+let organizacaoAtual: string | null = null;
+let aoPerderAcesso: (() => void) | null = null;
+
+export function definirOrganizacao(id: string | null) {
+  organizacaoAtual = id;
+}
+
+/** Chamado quando o servidor diz que a conta não faz mais parte da organização escolhida. */
+export function quandoPerderAcesso(fn: (() => void) | null) {
+  aoPerderAcesso = fn;
 }
 
 async function requisitar(metodo: string, url: string, corpo?: unknown, renovarToken = false): Promise<Response> {
   const token = await tokenAtual(renovarToken);
   const cabecalhos: Record<string, string> = {};
   if (token) cabecalhos.Authorization = `Bearer ${token}`;
+  if (organizacaoAtual) cabecalhos['X-Organizacao-Id'] = organizacaoAtual;
   if (corpo !== undefined) cabecalhos['Content-Type'] = 'application/json';
 
   return fetch(url, {
@@ -29,7 +45,8 @@ async function chamar<T>(metodo: string, url: string, corpo?: unknown): Promise<
 
   const dados = await resposta.json().catch(() => ({}));
   if (!resposta.ok) {
-    throw new ErroApi(dados.error ?? `Erro na requisição (${resposta.status}).`, resposta.status);
+    if (dados.codigo === 'SEM_ACESSO_ORGANIZACAO') aoPerderAcesso?.();
+    throw new ErroApi(dados.error ?? `Erro na requisição (${resposta.status}).`, resposta.status, dados.codigo);
   }
   return dados as T;
 }

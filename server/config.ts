@@ -16,13 +16,11 @@ export const PRODUCAO = process.env.NODE_ENV === 'production';
  */
 export const SUPABASE_DB_URL = (process.env.SUPABASE_DB_URL || process.env.DATABASE_URL)?.trim() || null;
 
-// Contas Google liberadas. Lista vazia = qualquer conta Google autenticada entra.
-export const EMAILS_PERMITIDOS = new Set(
-  (process.env.ALLOWED_EMAILS ?? '')
-    .split(',')
-    .map((email) => email.trim().toLowerCase())
-    .filter(Boolean),
-);
+/**
+ * Dono da organização de demonstração criada pela primeira versão do sistema.
+ * Se ela ainda não tiver dono, este e-mail é ligado a ela ao iniciar o servidor.
+ */
+export const DONO_ORGANIZACAO_DEMO = process.env.DONO_ORGANIZACAO_DEMO?.trim().toLowerCase() || null;
 
 // O projeto Firebase é o mesmo usado pelo front-end
 const firebaseConfig = JSON.parse(
@@ -30,6 +28,3 @@ const firebaseConfig = JSON.parse(
 ) as { projectId: string };
 
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
-
-// Todas as tabelas guardam a clínica; o sistema atende uma clínica por instalação
-export const CLINICA_ID = 'clinica-paulista-01';

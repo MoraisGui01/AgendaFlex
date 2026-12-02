@@ -1,10 +1,13 @@
 import express, { type RequestHandler } from 'express';
-import { exigirLogin } from './auth.ts';
+import { exigirLogin, exigirOrganizacao, limitarProfissional } from './auth.ts';
 import type { Banco } from './banco/conexao.ts';
 import { tratadorDeErros } from './http.ts';
 import { rotasAgendamentos } from './rotas/agendamentos.ts';
 import { rotasCadastros } from './rotas/cadastros.ts';
+import { rotasEquipe } from './rotas/equipe.ts';
 import { rotasListaEspera } from './rotas/listaEspera.ts';
+import { rotasConta, rotasOrganizacao } from './rotas/organizacoes.ts';
+import { rotasPerfil } from './rotas/perfil.ts';
 import { rotasRelatorios } from './rotas/relatorios.ts';
 import { rotasSessao } from './rotas/sessao.ts';
 import { rotasWhatsapp } from './rotas/whatsapp.ts';
@@ -34,7 +37,17 @@ export function criarApi(
   // Daqui para baixo, só com login Google
   const api = express.Router();
   api.use(autenticacao);
+  // Antes de escolher a organização: quem sou eu, minhas organizações, criar organização
+  api.use(rotasConta(banco));
+
+  // Daqui para baixo, só dentro de uma organização (cabeçalho X-Organizacao-Id) de que a conta faz parte
+  api.use(exigirOrganizacao(banco));
+  // Papel profissional: só a própria agenda e o próprio cadastro
+  api.use(limitarProfissional);
   api.use(rotasSessao(banco));
+  api.use(rotasPerfil(banco));
+  api.use(rotasOrganizacao(banco));
+  api.use(rotasEquipe(banco));
   api.use(rotasCadastros(banco));
   api.use(rotasAgendamentos(banco, whatsapp));
   api.use(rotasListaEspera(banco));

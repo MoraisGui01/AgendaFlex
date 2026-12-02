@@ -30,6 +30,8 @@ export interface Profissional extends Registro {
   cpf: string;
   registro_conselho: string;
   especialidade: string;
+  /** Mesmo e-mail da conta Google na Equipe: liga o profissional ao membro */
+  email: string | null;
   procedimentos_vinculados: string[];
 }
 
@@ -156,4 +158,37 @@ export interface Relatorio {
   ocupacao_diaria: Array<{ data: string; label: string; ocupacao_pct: number; atendimentos: number }>;
   procedimentos_mais_realizados: Array<{ nome: string; quantidade: number; receita: number }>;
   faltas_vs_realizados: Array<{ name: string; value: number; color: string }>;
+}
+
+// ---------------------------------------------------------------- Organizações (tenant)
+
+export type PapelOrganizacao = 'dono' | 'membro';
+
+/** Organização a que a conta pertence (de GET /api/auth/me) */
+export interface Organizacao {
+  id: string;
+  nome: string;
+  papel: PapelOrganizacao;
+}
+
+/** Dados da organização atual e da sua clínica (GET /api/organizacao) */
+export interface DadosOrganizacao {
+  id: string;
+  nome: string;
+  papel: PapelOrganizacao;
+  clinica_id: string;
+  clinica_nome: string;
+  cnpj: string | null;
+  created_at: string;
+}
+
+export interface MembroEquipe {
+  id: string;
+  email: string;
+  papel: PapelOrganizacao;
+  convidado_por: string;
+  created_at: string;
+  /** Profissional da clínica com o mesmo e-mail, se houver */
+  profissional_id: string | null;
+  profissional_nome: string | null;
 }

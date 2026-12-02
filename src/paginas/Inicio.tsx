@@ -1,4 +1,4 @@
-import { CalendarCheck, CalendarDays, Clock, DollarSign, Gauge, Stethoscope } from 'lucide-react';
+import { CalendarCheck, CalendarDays, CheckCircle2, Circle, Clock, DollarSign, Gauge, Stethoscope } from 'lucide-react';
 import { api } from '@/lib/api';
 import { formatarData, formatarHora, formatarMoeda, hojeIso } from '@/lib/formato';
 import { useDados } from '@/lib/useDados';
@@ -7,17 +7,27 @@ import type { Agendamento, PedidoEspera, Relatorio } from '@/tipos';
 import { Botao, Cartao, Carregando, Erro, Indicador, TituloCartao, Vazio } from '@/ui/componentes';
 import { SeloStatus, SeloWhatsapp } from '@/ui/status';
 
+// O que uma organização nova precisa cadastrar antes do primeiro agendamento
+const PASSOS = [
+  { texto: 'Cadastre um local (sala ou consultório) com o horário de funcionamento', endpoint: '/api/locais', caminho: '/admin/locais' },
+  { texto: 'Cadastre os procedimentos, com duração e valor', endpoint: '/api/procedimentos', caminho: '/admin/procedimentos' },
+  { texto: 'Cadastre os profissionais e o que cada um atende', endpoint: '/api/profissionais', caminho: '/admin/profissionais' },
+  { texto: 'Cadastre os clientes', endpoint: '/api/clientes', caminho: '/admin/clientes' },
+];
+
 export function InicioPagina() {
   const { ir } = useNavegacao();
   const hoje = hojeIso();
 
   const { dados, carregando, erro, recarregar } = useDados(async () => {
-    const [agendaHoje, espera, relatorioMes] = await Promise.all([
+    const [agendaHoje, espera, relatorioMes, ...cadastros] = await Promise.all([
       api.get<Agendamento[]>(`/api/agendamentos?data=${hoje}`),
       api.get<PedidoEspera[]>('/api/lista-espera?status=aguardando'),
       api.get<Relatorio>(`/api/relatorios?from=${hoje.slice(0, 8)}01&to=${hoje}`),
+      ...PASSOS.map((p) => api.get<unknown[]>(p.endpoint)),
     ]);
-    return { agendaHoje, espera, relatorioMes };
+    const passos = PASSOS.map((p, i) => ({ ...p, feito: (cadastros[i] as unknown[]).length > 0 }));
+    return { agendaHoje, espera, relatorioMes, passos };
   });
 
   if (carregando && !dados) return <Carregando />;
@@ -28,6 +38,28 @@ export function InicioPagina() {
 
   return (
     <div className="space-y-6">
+      {dados.passos.some((p) => !p.feito) && (
+        <Cartao>
+          <TituloCartao
+            titulo="Primeiros passos"
+            descricao="Sua organização começou vazia. Cadastre o básico para poder agendar."
+          />
+          <ol className="divide-y divide-slate-100">
+            {dados.passos.map((p) => (
+              <li key={p.caminho} className="flex items-center gap-3 px-5 py-3">
+                {p.feito ? <CheckCircle2 className="size-5 text-emerald-600" /> : <Circle className="size-5 text-slate-300" />}
+                <span className={p.feito ? 'flex-1 text-slate-400 line-through' : 'flex-1 text-slate-800'}>{p.texto}</span>
+                {!p.feito && (
+                  <Botao variante="secundario" tamanho="p" onClick={() => ir(p.caminho)}>
+                    Cadastrar
+                  </Botao>
+                )}
+              </li>
+            ))}
+          </ol>
+        </Cartao>
+      )}
+
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Indicador
           titulo="Atendimentos hoje"

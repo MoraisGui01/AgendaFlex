@@ -3,19 +3,19 @@ import express from 'express';
 import { criarApi } from './server/app.ts';
 import { abrirBanco } from './server/banco/conexao.ts';
 import { criarEsquema } from './server/banco/esquema.ts';
-import { popularSeVazio } from './server/banco/semente.ts';
-import { EMAILS_PERMITIDOS, PORTA, PRODUCAO, SUPABASE_DB_URL } from './server/config.ts';
+import { DONO_ORGANIZACAO_DEMO, PORTA, PRODUCAO, SUPABASE_DB_URL } from './server/config.ts';
+import { garantirDonoDemonstracao } from './server/organizacoes.ts';
 
 async function iniciar() {
   const banco = await abrirBanco(SUPABASE_DB_URL);
   await criarEsquema(banco);
-  await popularSeVazio(banco);
   console.log(`[AgendaFlex] Banco: ${banco.tipo === 'postgres' ? 'Supabase (SUPABASE_DB_URL)' : 'SQLite local (agendaflex.db)'}`);
   if (PRODUCAO && banco.tipo === 'sqlite') {
     console.warn('[AgendaFlex] Produção sem SUPABASE_DB_URL: os dados do SQLite somem quando o contêiner reinicia.');
   }
-  if (EMAILS_PERMITIDOS.size === 0) {
-    console.warn('[AgendaFlex] ALLOWED_EMAILS vazio: qualquer conta Google autenticada terá acesso.');
+  // Organização de demonstração da primeira versão: ganha o dono configurado, se ainda não tiver
+  if (await garantirDonoDemonstracao(banco, DONO_ORGANIZACAO_DEMO)) {
+    console.log(`[AgendaFlex] Dono da organização de demonstração: ${DONO_ORGANIZACAO_DEMO}`);
   }
 
   const app = criarApi(banco);

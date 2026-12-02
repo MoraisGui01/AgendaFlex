@@ -1,8 +1,10 @@
 import {
+  ArrowLeftRight,
   BarChart3,
   Building2,
   CalendarDays,
   ClipboardList,
+  Landmark,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -10,6 +12,7 @@ import {
   ShieldCheck,
   Stethoscope,
   UserRound,
+  UserCog,
   Users,
   X,
 } from 'lucide-react';
@@ -39,10 +42,17 @@ const MENU = [
       { caminho: '/admin/procedimentos', rotulo: 'Procedimentos', icone: ClipboardList },
     ],
   },
+  {
+    grupo: 'Organização',
+    itens: [
+      { caminho: '/admin/organizacao', rotulo: 'Dados da organização', icone: Landmark },
+      { caminho: '/admin/equipe', rotulo: 'Equipe', icone: UserCog },
+    ],
+  },
 ];
 
 export function Estrutura({ children }: { children: ReactNode }) {
-  const { usuario, sair } = useAutenticacao();
+  const { usuario, sair, organizacao, organizacoes, trocar } = useAutenticacao();
   const { caminho, ir } = useNavegacao();
   const [menuAberto, setMenuAberto] = useState(false);
   const [whatsappAberto, setWhatsappAberto] = useState(false);
@@ -84,6 +94,18 @@ export function Estrutura({ children }: { children: ReactNode }) {
       <div className="flex items-center gap-2 px-6 py-5 text-white">
         <CalendarDays className="size-6" />
         <span className="text-lg font-semibold">AgendaFlex</span>
+      </div>
+      <div className="mx-3 rounded-lg bg-white/10 px-3 py-2 text-white">
+        <p className="text-xs text-azul-100/70">Organização</p>
+        <p className="truncate text-sm font-medium" title={organizacao?.nome}>{organizacao?.nome}</p>
+        <button
+          type="button"
+          onClick={trocar}
+          className="mt-1 inline-flex items-center gap-1 text-xs text-azul-100 hover:text-white"
+          title={organizacoes.length > 1 ? 'Escolher outra organização' : 'Criar ou escolher outra organização'}
+        >
+          <ArrowLeftRight className="size-3" /> Trocar
+        </button>
       </div>
       {menu}
       <div className="m-3 flex items-center gap-2 rounded-lg bg-white/10 px-3 py-2 text-xs text-azul-100">

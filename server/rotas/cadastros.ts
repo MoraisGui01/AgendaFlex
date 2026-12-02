@@ -1,11 +1,10 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import type { ZodObject, ZodRawShape } from 'zod';
-import { operador } from '../auth.ts';
+import { operador, organizacaoDe } from '../auth.ts';
 import { auditar } from '../auditoria.ts';
 import type { Banco, Linha } from '../banco/conexao.ts';
-import { CLINICA_ID } from '../config.ts';
-import { naoEncontrado, rota, validar } from '../http.ts';
+import { conflito, naoEncontrado, rota, validar } from '../http.ts';
 import { clienteSchema, localSchema, procedimentoSchema, profissionalSchema } from '../validacao.ts';
 
 /**
@@ -29,6 +28,8 @@ interface Cadastro {
   colunasBooleanas?: string[];
   /** Campos usados na busca por texto */
   camposBusca: string[];
+  /** Colunas que não se repetem entre os registros não arquivados da clínica (quando preenchidas) */
+  camposUnicos?: { coluna: string; mensagem: string }[];
   acaoArquivar?: string;
 }
 
@@ -51,9 +52,10 @@ const CADASTROS: Cadastro[] = [
     artigo: 'o',
     nome: 'Profissional',
     esquema: profissionalSchema as any,
-    colunas: ['nome', 'cpf', 'registro_conselho', 'especialidade', 'procedimentos_vinculados', 'status'],
+    colunas: ['nome', 'cpf', 'registro_conselho', 'especialidade', 'email', 'procedimentos_vinculados', 'status'],
     colunasJson: ['procedimentos_vinculados'],
-    camposBusca: ['nome', 'especialidade', 'cpf'],
+    camposBusca: ['nome', 'especialidade', 'cpf', 'email'],
+    camposUnicos: [{ coluna: 'email', mensagem: 'Já existe um profissional com esse e-mail.' }],
   },
   {
     caminho: '/clientes',
@@ -100,10 +102,23 @@ function registrar(router: Router, banco: Banco, cadastro: Cadastro) {
   const { caminho, tabela, sigla } = cadastro;
   const mensagemNaoEncontrado = `${cadastro.nome} não encontrad${cadastro.artigo}.`;
 
-  const buscarAtivo = async (id: string) => {
-    const linha = await banco.um(`SELECT * FROM ${tabela} WHERE id = ? AND clinica_id = ? AND deleted_at IS NULL`, [id, CLINICA_ID]);
+  // Só encontra registros da clínica da organização atual: id de outra organização dá 404
+  const buscarAtivo = async (clinicaId: string, id: string) => {
+    const linha = await banco.um(`SELECT * FROM ${tabela} WHERE id = ? AND clinica_id = ? AND deleted_at IS NULL`, [id, clinicaId]);
     if (!linha) throw naoEncontrado(mensagemNaoEncontrado);
     return linha;
+  };
+
+  // Conferido dentro da transação, para dois cadastros simultâneos não passarem juntos
+  const garantirUnicos = async (tx: Banco, clinicaId: string, dados: Linha, ignorarId = '') => {
+    for (const { coluna, mensagem } of cadastro.camposUnicos ?? []) {
+      if (dados[coluna] === undefined || dados[coluna] === null) continue;
+      const repetido = await tx.um(
+        `SELECT id FROM ${tabela} WHERE clinica_id = ? AND ${coluna} = ? AND id != ? AND deleted_at IS NULL`,
+        [clinicaId, dados[coluna], ignorarId],
+      );
+      if (repetido) throw conflito(mensagem);
+    }
   };
 
   router.get(
@@ -113,7 +128,7 @@ function registrar(router: Router, banco: Banco, cadastro: Cadastro) {
       const busca = String(req.query.search ?? '').trim().toLowerCase();
       const status = String(req.query.status ?? 'todos');
       let sql = `SELECT * FROM ${tabela} WHERE clinica_id = ? AND deleted_at IS NULL`;
-      const parametros: unknown[] = [CLINICA_ID];
+      const parametros: unknown[] = [organizacaoDe(req).clinicaId];
 
       if (status !== 'todos') {
         sql += ' AND status = ?';
@@ -137,21 +152,24 @@ function registrar(router: Router, banco: Banco, cadastro: Cadastro) {
     caminho,
     rota(async (req, res) => {
       const dados = validar(cadastro.esquema, req.body) as Linha;
+      const { clinicaId } = organizacaoDe(req);
       const id = crypto.randomUUID();
       const agora = new Date().toISOString();
       const colunas = ['id', 'clinica_id', ...cadastro.colunas, 'created_at'];
-      const valores = [id, CLINICA_ID, ...cadastro.colunas.map((c) => paraBanco(cadastro, c, dados[c])), agora];
+      const valores = [id, clinicaId, ...cadastro.colunas.map((c) => paraBanco(cadastro, c, dados[c])), agora];
       if (tabela === 'clientes') {
         colunas.push('lgpd_consentimento_em');
         valores.push(agora);
       }
 
       await banco.transacao(async (tx) => {
+        await garantirUnicos(tx, clinicaId, dados);
         await tx.executar(
           `INSERT INTO ${tabela} (${colunas.join(', ')}) VALUES (${colunas.map(() => '?').join(', ')})`,
           valores,
         );
         await auditar(tx, {
+          clinica_id: clinicaId,
           usuario: operador(req),
           acao: `CRIACAO_${sigla}`,
           entidade: tabela,
@@ -160,7 +178,7 @@ function registrar(router: Router, banco: Banco, cadastro: Cadastro) {
         });
       });
 
-      res.status(201).json(deLinha(cadastro, await buscarAtivo(id)));
+      res.status(201).json(deLinha(cadastro, await buscarAtivo(clinicaId, id)));
     }),
   );
 
@@ -168,13 +186,15 @@ function registrar(router: Router, banco: Banco, cadastro: Cadastro) {
     `${caminho}/:id`,
     rota(async (req, res) => {
       const dados = validar(cadastro.esquema.partial(), req.body) as Linha;
-      const atual = await buscarAtivo(req.params.id);
+      const { clinicaId } = organizacaoDe(req);
+      const atual = await buscarAtivo(clinicaId, req.params.id);
       // Só grava o que veio no corpo: valores padrão do esquema não podem sobrescrever o cadastro
       const enviados = new Set(Object.keys(req.body ?? {}));
       const alteradas = cadastro.colunas.filter((c) => enviados.has(c) && dados[c] !== undefined);
       const mudouStatus = alteradas.includes('status') && dados.status !== atual.status;
 
       await banco.transacao(async (tx) => {
+        await garantirUnicos(tx, clinicaId, Object.fromEntries(alteradas.map((c) => [c, dados[c]])), req.params.id);
         if (alteradas.length > 0) {
           const sets = alteradas.map((c) => `${c} = ?`);
           const valores = alteradas.map((c) => paraBanco(cadastro, c, dados[c]));
@@ -183,9 +203,10 @@ function registrar(router: Router, banco: Banco, cadastro: Cadastro) {
             sets.push('lgpd_consentimento_em = ?');
             valores.push(new Date().toISOString());
           }
-          await tx.executar(`UPDATE ${tabela} SET ${sets.join(', ')} WHERE id = ?`, [...valores, req.params.id]);
+          await tx.executar(`UPDATE ${tabela} SET ${sets.join(', ')} WHERE id = ? AND clinica_id = ?`, [...valores, req.params.id, clinicaId]);
         }
         await auditar(tx, {
+          clinica_id: clinicaId,
           usuario: operador(req),
           acao: mudouStatus ? `STATUS_${sigla}_${String(dados.status).toUpperCase()}` : `ATUALIZACAO_${sigla}`,
           entidade: tabela,
@@ -194,19 +215,21 @@ function registrar(router: Router, banco: Banco, cadastro: Cadastro) {
         });
       });
 
-      res.json(deLinha(cadastro, await buscarAtivo(req.params.id)));
+      res.json(deLinha(cadastro, await buscarAtivo(clinicaId, req.params.id)));
     }),
   );
 
   router.delete(
     `${caminho}/:id`,
     rota(async (req, res) => {
-      const atual = await buscarAtivo(req.params.id);
+      const { clinicaId } = organizacaoDe(req);
+      const atual = await buscarAtivo(clinicaId, req.params.id);
       const agora = new Date().toISOString();
 
       await banco.transacao(async (tx) => {
-        await tx.executar(`UPDATE ${tabela} SET deleted_at = ?, status = 'inativo' WHERE id = ?`, [agora, req.params.id]);
+        await tx.executar(`UPDATE ${tabela} SET deleted_at = ?, status = 'inativo' WHERE id = ? AND clinica_id = ?`, [agora, req.params.id, clinicaId]);
         await auditar(tx, {
+          clinica_id: clinicaId,
           usuario: operador(req),
           acao: cadastro.acaoArquivar ?? `SOFT_DELETE_${sigla}`,
           entidade: tabela,

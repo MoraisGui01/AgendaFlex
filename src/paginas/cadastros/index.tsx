@@ -239,6 +239,7 @@ function FormularioProfissional({ item, aoFechar, aoSalvar }: PropsFormulario<Pr
       cpf: item?.cpf ?? '',
       registro_conselho: item?.registro_conselho ?? '',
       especialidade: item?.especialidade ?? '',
+      email: item?.email ?? '',
       procedimentos_vinculados: item?.procedimentos_vinculados ?? [],
     },
     '/api/profissionais',
@@ -272,6 +273,12 @@ function FormularioProfissional({ item, aoFechar, aoSalvar }: PropsFormulario<Pr
         <Campo rotulo="Especialidade">
           <Entrada required value={valores.especialidade} onChange={(e) => alterar('especialidade', e.target.value)} />
         </Campo>
+        <Campo rotulo="E-mail (conta Google)">
+          <Entrada type="email" value={valores.email} onChange={(e) => alterar('email', e.target.value)} placeholder="nome@exemplo.com" />
+          <span className="text-xs text-slate-500">
+            Opcional. É o mesmo e-mail usado na Equipe: com ele, o profissional pode ser convidado para acessar o sistema.
+          </span>
+        </Campo>
         <fieldset>
           <legend className="mb-1 text-sm font-medium text-slate-700">Procedimentos que realiza</legend>
           <p className="mb-2 text-xs text-slate-500">Sem nenhum marcado, o profissional pode ser agendado para qualquer procedimento.</p>
@@ -304,6 +311,7 @@ export function ProfissionaisPagina() {
             <>
               <p className="font-medium text-slate-900">{p.nome}</p>
               <p className="text-xs text-slate-500">CPF {p.cpf}</p>
+              {p.email && <p className="text-xs text-slate-500">{p.email}</p>}
             </>
           ),
         },

@@ -8,10 +8,36 @@
 
 -- ---------------------------------------------------------------- Tabelas
 
-CREATE TABLE IF NOT EXISTS clinicas (
+CREATE TABLE IF NOT EXISTS migracoes (
+  id TEXT PRIMARY KEY,
+  aplicada_em TEXT NOT NULL
+);
+
+-- Tenant: cada organização tem uma clínica e uma equipe
+CREATE TABLE IF NOT EXISTS organizacoes (
   id TEXT PRIMARY KEY,
   nome TEXT NOT NULL,
-  cnpj TEXT NOT NULL UNIQUE,
+  -- nome em minúsculas, sem acentos e com espaços normalizados: garante o nome único
+  nome_chave TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS organizacao_usuarios (
+  id TEXT PRIMARY KEY,
+  organizacao_id TEXT NOT NULL REFERENCES organizacoes(id),
+  email TEXT NOT NULL,
+  papel TEXT NOT NULL CHECK (papel IN ('dono', 'membro')),
+  convidado_por TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  removido_em TEXT NULL,
+  UNIQUE (organizacao_id, email)
+);
+
+CREATE TABLE IF NOT EXISTS clinicas (
+  id TEXT PRIMARY KEY,
+  organizacao_id TEXT NOT NULL UNIQUE REFERENCES organizacoes(id),
+  nome TEXT NOT NULL,
+  cnpj TEXT NULL UNIQUE,
   created_at TEXT NOT NULL
 );
 
@@ -33,6 +59,7 @@ CREATE TABLE IF NOT EXISTS profissionais (
   cpf TEXT NOT NULL,
   registro_conselho TEXT NOT NULL DEFAULT '',
   especialidade TEXT NOT NULL,
+  email TEXT NULL,
   status TEXT NOT NULL DEFAULT 'ativo' CHECK (status IN ('ativo', 'inativo')),
   procedimentos_vinculados TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL,
@@ -140,8 +167,12 @@ CREATE INDEX IF NOT EXISTS idx_locais_clinica ON locais(clinica_id, created_at D
 CREATE INDEX IF NOT EXISTS idx_profissionais_clinica ON profissionais(clinica_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_clientes_clinica ON clientes(clinica_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_procedimentos_clinica ON procedimentos(clinica_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_organizacao_usuarios_email ON organizacao_usuarios(email);
 
 -- ---------------------------------------------------------------- Proteções do Supabase
+
+-- Índice de colunas acrescentadas por migração (aqui para constar também no SQL gerado)
+CREATE INDEX IF NOT EXISTS idx_profissionais_email ON profissionais(clinica_id, email);
 
 CREATE SCHEMA IF NOT EXISTS extensions;
 CREATE EXTENSION IF NOT EXISTS btree_gist WITH SCHEMA extensions;
@@ -171,7 +202,7 @@ DO $$
 DECLARE
   tabela TEXT;
 BEGIN
-  FOREACH tabela IN ARRAY ARRAY['clinicas', 'locais', 'profissionais', 'clientes', 'procedimentos', 'agendamentos', 'atendimento_procedimentos_extras', 'lista_espera', 'logs_auditoria', 'whatsapp_mensagens'] LOOP
+  FOREACH tabela IN ARRAY ARRAY['migracoes', 'organizacoes', 'organizacao_usuarios', 'clinicas', 'locais', 'profissionais', 'clientes', 'procedimentos', 'agendamentos', 'atendimento_procedimentos_extras', 'lista_espera', 'logs_auditoria', 'whatsapp_mensagens'] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', tabela);
   END LOOP;
 END $$;

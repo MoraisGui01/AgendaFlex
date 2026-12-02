@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
 import type { Banco } from './banco/conexao.ts';
-import { CLINICA_ID } from './config.ts';
 
 export interface RegistroAuditoria {
+  /** Clínica (da organização) a que o registro pertence */
+  clinica_id: string;
   usuario: string;
   acao: string;
   entidade: string;
@@ -17,7 +18,7 @@ export async function auditar(banco: Banco, registro: RegistroAuditoria): Promis
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       crypto.randomUUID(),
-      CLINICA_ID,
+      registro.clinica_id,
       registro.usuario || 'Sistema',
       registro.acao,
       registro.entidade,

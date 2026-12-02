@@ -15,7 +15,9 @@ export function LoginPagina() {
         <p className="mt-2 text-sm text-slate-500">Agenda, atendimentos e relatórios da sua clínica em um só lugar.</p>
 
         <h1 className="mt-8 text-lg font-semibold text-slate-900">Entrar</h1>
-        <p className="mt-1 text-sm text-slate-500">Use a conta Google liberada pela clínica.</p>
+        <p className="mt-1 text-sm text-slate-500">
+          No primeiro acesso você cria a sua organização. Se foi convidado, entre com o e-mail do convite.
+        </p>
 
         <Botao className="mt-6 w-full" onClick={entrar} carregando={entrando}>
           {!entrando && (

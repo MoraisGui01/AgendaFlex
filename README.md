@@ -1,6 +1,7 @@
 # AgendaFlex
 
-Sistema web de gestão de clínicas: cadastro de **locais, profissionais, clientes e procedimentos**,
+Sistema web **multi-organização** de gestão de clínicas: cada organização tem a própria clínica,
+equipe e dados — cadastro de **locais, profissionais, clientes e procedimentos**,
 **agenda sem conflitos de horário**, controle do **atendimento**, **lista de espera**, confirmação
 pelo **WhatsApp** (Cloud API da Meta, com modo simulado), **relatórios** e **auditoria** em conformidade com a **LGPD**.
 
@@ -13,9 +14,29 @@ pelo **WhatsApp** (Cloud API da Meta, com modo simulado), **relatórios** e **au
 | Atendimento | `/atendimento` | Conclusão, falta ou cancelamento, procedimentos extras e histórico do cliente |
 | Relatórios | `/relatorios` | Ocupação diária, desfecho dos agendamentos, procedimentos mais procurados e log de auditoria |
 | Locais | `/admin/locais` | Salas com horário de funcionamento, intervalo e dias da semana |
-| Profissionais | `/admin/profissionais` | Equipe e procedimentos que cada profissional realiza |
+| Profissionais | `/admin/profissionais` | Profissionais, e-mail e procedimentos que cada um realiza |
 | Clientes | `/admin/clientes` | Dados de contato e consentimento da LGPD |
 | Procedimentos | `/admin/procedimentos` | Duração, valor e orientações ao cliente |
+| Dados da organização | `/admin/organizacao` | Nome (único), nome e CNPJ da clínica |
+| Equipe | `/admin/equipe` | Convites por e-mail e remoção de acesso |
+
+### Organizações (multi-tenant)
+
+- **Primeiro acesso:** quem entra com Google e não tem vínculo com nenhuma organização cria a sua,
+  digitando um nome **único** (sem diferença de maiúsculas, acentos ou espaços). Ela nasce vazia,
+  com uma clínica, e a pessoa é a **dona**.
+- **Convites:** o dono convida pelo e-mail Google na tela **Equipe**. Quando o convidado entrar com
+  esse e-mail, a organização já aparece para ele.
+- **Várias organizações:** uma conta pode ser dona de uma e convidada em outras, e pode criar uma nova
+  a qualquer momento (botão **Trocar**). Com mais de um vínculo, a lista aparece depois do login; a
+  última escolhida é lembrada.
+- **Isolamento:** toda chamada leva o cabeçalho `X-Organizacao-Id`; o servidor confere o vínculo e
+  só enxerga os dados da clínica daquela organização. Um id de outra organização responde 404.
+- **Profissional e equipe:** o profissional tem um e-mail (opcional, único na clínica). Quando é o
+  mesmo e-mail de um membro da Equipe, os dois são a mesma pessoa: a Equipe mostra o nome do
+  profissional e lista os profissionais com e-mail que ainda não têm acesso, para o dono convidar.
+- **Papéis:** o dono convida, remove e edita os dados da organização; membros usam o sistema
+  normalmente. A organização precisa ter ao menos um dono.
 
 ### Regras da agenda
 
@@ -31,7 +52,7 @@ pelo **WhatsApp** (Cloud API da Meta, com modo simulado), **relatórios** e **au
 ### LGPD e segurança
 
 - Login com conta Google (Firebase Authentication). O servidor valida o token em todas as rotas `/api`.
-- `ALLOWED_EMAILS` limita o acesso às contas autorizadas.
+- O acesso a cada organização depende do vínculo do e-mail (verificado pelo Google) com ela.
 - O consentimento do cliente é registrado com data.
 - Nada é apagado de verdade: registros arquivados recebem `deleted_at` e o histórico é preservado.
 - Toda alteração gera um registro em `logs_auditoria` (usuário, ação, entidade e data).
@@ -51,21 +72,22 @@ server.ts                 inicialização (banco, API, Vite ou arquivos do build
 server/
   app.ts                  monta a API Express
   config.ts               variáveis de ambiente
-  auth.ts                 validação do login Google
+  auth.ts                 validação do login Google e da organização da requisição
+  organizacoes.ts         organizações: nome único, criação com clínica e dono, vínculos
   horarios.ts             regras de horário (expediente, intervalo, horários livres)
   agenda.ts               choques entre agendamentos e cadastros ativos
   validacao.ts            esquemas Zod
   auditoria.ts            gravação do log de auditoria
   banco/                  conexão SQLite/PostgreSQL, tabelas e dados de demonstração
-  rotas/                  cadastros, agendamentos, lista de espera, WhatsApp (painel e webhook), relatórios e sessão
+  rotas/                  organizações e equipe, cadastros, agendamentos, lista de espera, WhatsApp (painel e webhook), relatórios e sessão
   whatsapp/               cliente da WhatsApp Cloud API e regras da confirmação
 src/
   paginas/                telas
   layout/                 menu lateral, cabeçalho e painel do WhatsApp
   ui/                     componentes visuais
   auth/  lib/             login, chamadas à API e formatação
-tests/                    testes das regras de horário e da API
-scripts/                  gerador da migração do Supabase
+tests/                    testes das regras de horário, da API, do WhatsApp e das organizações
+scripts/                  dados de demonstração e gerador da migração do Supabase
 supabase/                 migração gerada (RLS + restrições) e webhook antigo do WhatsApp
 ```
 
@@ -81,16 +103,28 @@ cp .env.example .env      # no PowerShell: Copy-Item .env.example .env
 npm run dev               # http://localhost:3000
 ```
 
-Sem `SUPABASE_DB_URL`, o servidor cria o arquivo `agendaflex.db` (SQLite) com dados de demonstração.
+Sem `SUPABASE_DB_URL`, o servidor usa o arquivo `agendaflex.db` (SQLite). Ao entrar pela primeira vez,
+crie sua organização; para ter dados de exemplo nela, rode:
+
+```bash
+npm run demo -- "Nome da sua organização"
+# ou, para criar a organização já com dados:
+npm run demo -- "Clínica Exemplo" --dono seu.email@gmail.com
+```
+
+Os dados de demonstração só entram numa organização vazia. Bancos da versão anterior são migrados
+sozinhos ao iniciar: a clínica existente vira a organização "Clínica Integrada AgendaFlex", e o
+e-mail de `DONO_ORGANIZACAO_DEMO` vira o dono dela.
 O login usa o projeto Firebase definido em `firebase-applet-config.json`. Para usar outro domínio,
 adicione-o em **Firebase Console → Authentication → Settings → Authorized domains**.
 
 | Variável | Uso |
 | --- | --- |
 | `SUPABASE_DB_URL` | String de conexão do Supabase. Vazia = SQLite local. Obrigatória em produção, pois o disco do Cloud Run é apagado a cada reinício. (`DATABASE_URL` também é aceita.) |
-| `ALLOWED_EMAILS` | E-mails Google liberados, separados por vírgula. Vazio libera qualquer conta. |
+| `DONO_ORGANIZACAO_DEMO` | E-mail do dono da organização de demonstração da versão anterior (ligado ao iniciar, se ela não tiver dono). |
 
-No Google AI Studio, configure as duas variáveis no painel **Secrets**.
+`ALLOWED_EMAILS` não é mais usada: qualquer conta Google entra e cria a própria organização, ou entra
+na que a convidou. No Google AI Studio, configure as variáveis no painel **Secrets**.
 
 ### Usando o Supabase
 
@@ -98,7 +132,8 @@ No Google AI Studio, configure as duas variáveis no painel **Secrets**.
 2. Em **Project Settings → Database → Connection string**, copie a string do **Session pooler**
    e troque `[YOUR-PASSWORD]` pela senha do banco.
 3. Coloque essa string em `SUPABASE_DB_URL` (no `.env` ou nos Secrets).
-4. Inicie o servidor. Na primeira vez ele cria as tabelas, as proteções e os dados de demonstração.
+4. Inicie o servidor. Na primeira vez ele cria as tabelas e as proteções. Para dados de exemplo,
+   use `npm run demo` com a mesma `SUPABASE_DB_URL`.
 
 As tabelas ficam com Row Level Security ligada e sem políticas: a API REST pública do Supabase
 (chave `anon`) não enxerga nenhum dado. Só o servidor (usuário `postgres`) e a Edge Function do
@@ -123,6 +158,8 @@ fica no **modo simulado**: as mensagens só são registradas e o painel do Whats
 2. Ele responde **1** / **sim** / **confirmar** ou **2** / **não** / **cancelar** (botões de resposta rápida também valem).
 3. A Meta chama o webhook `POST /api/whatsapp/webhook`. O sistema acha o agendamento pela mensagem
    respondida ou, se não houver, pelo próximo agendamento pendente daquele telefone.
+   O número de WhatsApp é **um só para todas as organizações**: se o mesmo telefone for cliente em
+   duas organizações e responder sem citar a mensagem, vale o próximo agendamento pendente entre elas.
 4. Confirmar marca o agendamento como **Confirmado**. Cancelar cancela e libera o horário.
    O cliente recebe uma resposta automática e tudo vai para a auditoria.
 5. O painel mostra se cada mensagem foi enviada, entregue, lida ou falhou. **Lembrar** reenvia o pedido.
@@ -165,7 +202,8 @@ fica no **modo simulado**: as mensagens só são registradas e o painel do Whats
 | `npm run build` | Gera o front-end em `dist/` |
 | `npm start` | Servidor (com `NODE_ENV=production`, serve o `dist/`) |
 | `npm test` | Testes das regras de horário e da API |
-| `npm run test:supabase` | Testes da API num PostgreSQL/Supabase descartável (`TEST_SUPABASE_DB_URL`; as tabelas são apagadas) |
+| `npm run test:supabase` | Testes da API e das organizações num PostgreSQL/Supabase descartável (`TEST_SUPABASE_DB_URL`; as tabelas são apagadas) |
+| `npm run demo -- "Nome" [--dono email]` | Dados de demonstração numa organização vazia (cria a organização com `--dono`) |
 | `npm run supabase:sql` | Gera `supabase/migrations/001_agendaflex.sql` a partir do esquema do servidor |
 | `npm run lint` | Verificação de tipos (TypeScript) |
 

@@ -6,11 +6,10 @@ import {
   garantirExpediente,
   garantirSemChoque,
 } from '../agenda.ts';
-import { operador } from '../auth.ts';
+import { operador, organizacaoDe, profissionalDe } from '../auth.ts';
 import { auditar } from '../auditoria.ts';
 import type { Banco, Linha } from '../banco/conexao.ts';
-import { CLINICA_ID } from '../config.ts';
-import { naoEncontrado, requisicaoInvalida, rota, validar } from '../http.ts';
+import { naoEncontrado, proibido, requisicaoInvalida, rota, validar } from '../http.ts';
 import {
   calcularHorariosLivres,
   dataValida,
@@ -76,16 +75,17 @@ export function rotasAgendamentos(banco: Banco, whatsapp: ClienteWhatsapp): Rout
         throw requisicaoInvalida('Informe profissional_id, local_id, procedimento_id e uma data válida (AAAA-MM-DD).');
       }
 
+      const { clinicaId } = organizacaoDe(req);
       let recursos;
       try {
-        recursos = await carregarRecursos(banco, { profissional_id, local_id, procedimento_id });
+        recursos = await carregarRecursos(banco, clinicaId, { profissional_id, local_id, procedimento_id });
       } catch (erro: any) {
         // Cadastro inativo ou sem vínculo: a tela mostra o motivo em vez de um erro
         return res.json({ slots: [], motivo: erro.message });
       }
 
       const duracao = recursos.procedimento.duracao_min;
-      const ocupadas = await faixasOcupadas(banco, data, profissional_id, local_id);
+      const ocupadas = await faixasOcupadas(banco, clinicaId, data, profissional_id, local_id);
       const livres = calcularHorariosLivres(recursos.local.horario, data, duracao, ocupadas);
 
       res.json({
@@ -105,8 +105,12 @@ export function rotasAgendamentos(banco: Banco, whatsapp: ClienteWhatsapp): Rout
     '/agendamentos',
     rota(async (req, res) => {
       let sql = CONSULTA_AGENDAMENTOS;
-      const parametros: unknown[] = [CLINICA_ID];
-      const { data, cliente_id, profissional_id, local_id } = req.query as Record<string, string | undefined>;
+      const org = organizacaoDe(req);
+      const parametros: unknown[] = [org.clinicaId];
+      const filtros = req.query as Record<string, string | undefined>;
+      const { data, cliente_id, local_id } = filtros;
+      // O profissional só enxerga a própria agenda, qualquer que seja o filtro pedido
+      const profissional_id = org.papel === 'profissional' ? profissionalDe(req) : filtros.profissional_id;
 
       if (data) {
         sql += ' AND substr(a.data_hora_inicio, 1, 10) = ?';
@@ -136,15 +140,16 @@ export function rotasAgendamentos(banco: Banco, whatsapp: ClienteWhatsapp): Rout
       const dados = validar(novoAgendamentoSchema, req.body);
       const inicioIso = dados.data_hora_inicio.length === 16 ? `${dados.data_hora_inicio}:00` : dados.data_hora_inicio;
       const { data, hora } = separarDataHora(inicioIso);
+      const { clinicaId } = organizacaoDe(req);
 
       const criado = await banco.transacao(async (tx) => {
-        const r = await carregarRecursos(tx, dados);
+        const r = await carregarRecursos(tx, clinicaId, dados);
         const inicio = paraMinutos(hora);
         const fim = inicio + r.procedimento.duracao_min;
         garantirExpediente(r.local.horario, data, { inicio, fim });
 
         const fimIso = montarDataHora(data, fim);
-        await garantirSemChoque(tx, { ...dados, inicio: inicioIso, fim: fimIso });
+        await garantirSemChoque(tx, { ...dados, clinica_id: clinicaId, inicio: inicioIso, fim: fimIso });
 
         const id = crypto.randomUUID();
         const agora = new Date().toISOString();
@@ -153,12 +158,13 @@ export function rotasAgendamentos(banco: Banco, whatsapp: ClienteWhatsapp): Rout
              data_hora_inicio, data_hora_fim, status, whatsapp_status, origem, valor_total, duracao_total_min, observacoes, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'agendado', 'Aguardando Confirmação', ?, ?, ?, ?, ?)`,
           [
-            id, CLINICA_ID, dados.cliente_id, dados.profissional_id, dados.local_id, dados.procedimento_id,
+            id, clinicaId, dados.cliente_id, dados.profissional_id, dados.local_id, dados.procedimento_id,
             inicioIso, fimIso, dados.origem, r.procedimento.valor, r.procedimento.duracao_min, dados.observacoes, agora,
           ],
         );
 
         await auditar(tx, {
+          clinica_id: clinicaId,
           usuario: operador(req),
           acao: 'CRIACAO_AGENDAMENTO',
           entidade: 'agendamentos',
@@ -170,7 +176,7 @@ export function rotasAgendamentos(banco: Banco, whatsapp: ClienteWhatsapp): Rout
       });
 
       // Pedido de confirmação pelo WhatsApp, depois de gravar: uma falha no envio não desfaz o agendamento
-      const envio = await enviarPedidoConfirmacao(banco, whatsapp, criado.id).catch((erro: any) => ({
+      const envio = await enviarPedidoConfirmacao(banco, whatsapp, criado.id, { clinicaId }).catch((erro: any) => ({
         entrega: 'falhou' as const,
         erro: String(erro?.message ?? erro),
       }));
@@ -183,10 +189,25 @@ export function rotasAgendamentos(banco: Banco, whatsapp: ClienteWhatsapp): Rout
     '/agendamentos/:id/status',
     rota(async (req, res) => {
       const { status } = validar(statusAgendamentoSchema, req.body);
+      const org = organizacaoDe(req);
+      const { clinicaId } = org;
+      // O profissional só registra presença (realizado) ou falta, e só nos próprios atendimentos
+      const doProfissional = org.papel === 'profissional' ? profissionalDe(req) : null;
+      if (doProfissional && status !== 'realizado' && status !== 'falta') {
+        throw proibido('Você só pode registrar presença ou falta.');
+      }
 
       await banco.transacao(async (tx) => {
-        const atual = await tx.um(`SELECT * FROM agendamentos WHERE id = ? AND deleted_at IS NULL`, [req.params.id]);
-        if (!atual) throw naoEncontrado('Agendamento não encontrado.');
+        const atual = await tx.um(`SELECT * FROM agendamentos WHERE id = ? AND clinica_id = ? AND deleted_at IS NULL`, [
+          req.params.id,
+          clinicaId,
+        ]);
+        if (!atual || (doProfissional && atual.profissional_id !== doProfissional)) {
+          throw naoEncontrado('Agendamento não encontrado.');
+        }
+        if (doProfissional && atual.status === 'cancelado') {
+          throw requisicaoInvalida('Agendamento cancelado não recebe presença nem falta.');
+        }
 
         // Reativar um cancelado só se o horário continuar livre
         if (atual.status === 'cancelado' && status !== 'cancelado') {
@@ -199,6 +220,7 @@ export function rotasAgendamentos(banco: Banco, whatsapp: ClienteWhatsapp): Rout
 
         await tx.executar(`UPDATE agendamentos SET status = ? WHERE id = ?`, [status, atual.id]);
         await auditar(tx, {
+          clinica_id: clinicaId,
           usuario: operador(req),
           acao: `STATUS_AGENDAMENTO_${status.toUpperCase()}`,
           entidade: 'agendamentos',
@@ -216,14 +238,21 @@ export function rotasAgendamentos(banco: Banco, whatsapp: ClienteWhatsapp): Rout
     '/agendamentos/:id/extras',
     rota(async (req, res) => {
       const dados = validar(extraSchema, req.body);
+      const { clinicaId } = organizacaoDe(req);
 
       const resultado = await banco.transacao(async (tx) => {
-        const ag = await tx.um(`SELECT * FROM agendamentos WHERE id = ? AND deleted_at IS NULL`, [req.params.id]);
+        const ag = await tx.um(`SELECT * FROM agendamentos WHERE id = ? AND clinica_id = ? AND deleted_at IS NULL`, [
+          req.params.id,
+          clinicaId,
+        ]);
         if (!ag) throw naoEncontrado('Agendamento não encontrado.');
         if (ag.status === 'cancelado') throw requisicaoInvalida('Não é possível adicionar extras a um agendamento cancelado.');
 
         if (dados.procedimento_id) {
-          const existe = await tx.um(`SELECT id FROM procedimentos WHERE id = ? AND deleted_at IS NULL`, [dados.procedimento_id]);
+          const existe = await tx.um(`SELECT id FROM procedimentos WHERE id = ? AND clinica_id = ? AND deleted_at IS NULL`, [
+            dados.procedimento_id,
+            clinicaId,
+          ]);
           if (!existe) throw naoEncontrado('Procedimento extra não existe no catálogo.');
         }
 
@@ -235,7 +264,7 @@ export function rotasAgendamentos(banco: Banco, whatsapp: ClienteWhatsapp): Rout
 
         await garantirSemChoque(
           tx,
-          { profissional_id: ag.profissional_id, local_id: ag.local_id, inicio: ag.data_hora_inicio, fim: novoFimIso, ignorarId: ag.id },
+          { clinica_id: clinicaId, profissional_id: ag.profissional_id, local_id: ag.local_id, inicio: ag.data_hora_inicio, fim: novoFimIso, ignorarId: ag.id },
           'O tempo extra invade o próximo horário reservado.',
         );
 
@@ -261,6 +290,7 @@ export function rotasAgendamentos(banco: Banco, whatsapp: ClienteWhatsapp): Rout
         ]);
 
         await auditar(tx, {
+          clinica_id: clinicaId,
           usuario: extra.adicionado_por,
           acao: 'PROCEDIMENTO_EXTRA_ADICIONADO',
           entidade: 'agendamentos',

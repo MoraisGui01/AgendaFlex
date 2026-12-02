@@ -29,11 +29,19 @@ export const localSchema = z.object({
   status: status.default('ativo'),
 });
 
+// E-mail opcional: vazio vira null; preenchido é gravado em minúsculas
+const emailOpcional = z.preprocess(
+  (v) => (typeof v === 'string' && v.trim() === '' ? null : v),
+  z.string().trim().toLowerCase().email('E-mail inválido.').nullable(),
+);
+
 export const profissionalSchema = z.object({
   nome: z.string().trim().min(2, 'Informe o nome do profissional.'),
   cpf: z.string().trim().refine((v) => v.replace(/\D/g, '').length === 11, 'CPF deve ter 11 dígitos.'),
   registro_conselho: z.string().trim().default(''),
   especialidade: z.string().trim().min(2, 'Informe a especialidade.'),
+  /** Mesmo e-mail da conta Google usada na Equipe: liga o profissional ao membro */
+  email: emailOpcional.default(null),
   procedimentos_vinculados: z.array(z.string()).default([]),
   status: status.default('ativo'),
 });
@@ -104,3 +112,46 @@ export const periodoSchema = z.object({
   from: data('Data inicial inválida.').default('2000-01-01'),
   to: data('Data final inválida.').default('2099-12-31'),
 });
+
+// ---------------------------------------------------------------- Organizações e equipe
+
+const nomeOrganizacao = z
+  .string()
+  .trim()
+  .min(3, 'O nome da organização precisa ter ao menos 3 letras.')
+  .max(80, 'O nome da organização pode ter no máximo 80 caracteres.');
+
+/** CNPJ opcional: vazio vira null; preenchido precisa ter 14 dígitos e é gravado com a máscara. */
+const cnpj = z
+  .string()
+  .trim()
+  .nullish()
+  .transform((v) => v?.replace(/\D/g, '') || null)
+  .refine((v) => v === null || v.length === 14, 'CNPJ deve ter 14 dígitos.')
+  .transform((v) => (v ? `${v.slice(0, 2)}.${v.slice(2, 5)}.${v.slice(5, 8)}/${v.slice(8, 12)}-${v.slice(12)}` : null));
+
+export const novaOrganizacaoSchema = z.object({
+  nome: nomeOrganizacao,
+  clinica_nome: z.string().trim().max(120).optional(),
+  cnpj,
+});
+
+export const atualizarOrganizacaoSchema = z.object({
+  nome: nomeOrganizacao.optional(),
+  clinica_nome: z.string().trim().min(2, 'Informe o nome da clínica.').max(120).optional(),
+  cnpj: cnpj.optional(),
+});
+
+export const conviteSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Informe um e-mail válido.'),
+  papel: z.enum(['membro', 'profissional'], 'Papel inválido.').default('membro'),
+});
+
+export const papelSchema = z.object({
+  papel: z.enum(['dono', 'membro', 'profissional'], 'Papel inválido.'),
+});
+
+/** O profissional edita os próprios dados, menos e-mail (é o acesso dele), status e procedimentos (regras da clínica). */
+export const meuPerfilSchema = profissionalSchema
+  .pick({ nome: true, cpf: true, registro_conselho: true, especialidade: true })
+  .partial();

@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+import { chaveDoNome } from '../organizacoes.ts';
 import type { Banco } from './conexao.ts';
 
 /**
@@ -10,6 +12,9 @@ import type { Banco } from './conexao.ts';
  */
 
 export const TABELAS = [
+  'migracoes',
+  'organizacoes',
+  'organizacao_usuarios',
   'clinicas',
   'locais',
   'profissionais',
@@ -28,12 +33,23 @@ export function sqlTabelas(tipo: Banco['tipo']): string {
   const status = `status TEXT NOT NULL DEFAULT 'ativo' CHECK (status IN ('ativo', 'inativo'))`;
   const estadosWhatsapp = `('Aguardando Confirmação', 'Confirmado', 'Cancelado')`;
 
-  return `    CREATE TABLE IF NOT EXISTS clinicas (
+  return `    CREATE TABLE IF NOT EXISTS migracoes (
+      id TEXT PRIMARY KEY,
+      aplicada_em TEXT NOT NULL
+    );
+
+    -- Tenant: cada organização tem uma clínica e uma equipe
+    CREATE TABLE IF NOT EXISTS organizacoes (
       id TEXT PRIMARY KEY,
       nome TEXT NOT NULL,
-      cnpj TEXT NOT NULL UNIQUE,
+      -- nome em minúsculas, sem acentos e com espaços normalizados: garante o nome único
+      nome_chave TEXT NOT NULL UNIQUE,
       created_at TEXT NOT NULL
     );
+
+${SQL_ORGANIZACAO_USUARIOS('organizacao_usuarios')}
+
+${SQL_CLINICAS('clinicas')}
 
     CREATE TABLE IF NOT EXISTS locais (
       id TEXT PRIMARY KEY,
@@ -53,6 +69,7 @@ export function sqlTabelas(tipo: Banco['tipo']): string {
       cpf TEXT NOT NULL,
       registro_conselho TEXT NOT NULL DEFAULT '',
       especialidade TEXT NOT NULL,
+      email TEXT NULL,
       ${status},
       procedimentos_vinculados TEXT NOT NULL DEFAULT '[]',
       created_at TEXT NOT NULL,
@@ -160,7 +177,37 @@ export function sqlTabelas(tipo: Banco['tipo']): string {
     CREATE INDEX IF NOT EXISTS idx_profissionais_clinica ON profissionais(clinica_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_clientes_clinica ON clientes(clinica_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_procedimentos_clinica ON procedimentos(clinica_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_organizacao_usuarios_email ON organizacao_usuarios(email);
   `;
+}
+
+/** Tabela clinicas no formato atual: uma por organização, CNPJ opcional e único. */
+/**
+ * Equipe: e-mail + papel. dono e membro usam o sistema todo; profissional só vê a própria agenda e
+ * o próprio cadastro (ligado pelo e-mail ao registro em profissionais).
+ */
+function SQL_ORGANIZACAO_USUARIOS(nomeTabela: string): string {
+  return `
+    CREATE TABLE IF NOT EXISTS ${nomeTabela} (
+      id TEXT PRIMARY KEY,
+      organizacao_id TEXT NOT NULL REFERENCES organizacoes(id),
+      email TEXT NOT NULL,
+      papel TEXT NOT NULL CHECK (papel IN ('dono', 'membro', 'profissional')),
+      convidado_por TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      removido_em TEXT NULL,
+      UNIQUE (organizacao_id, email)
+    );`;
+}
+
+function SQL_CLINICAS(nomeTabela: string): string {
+  return `    CREATE TABLE IF NOT EXISTS ${nomeTabela} (
+      id TEXT PRIMARY KEY,
+      organizacao_id TEXT NOT NULL UNIQUE REFERENCES organizacoes(id),
+      nome TEXT NOT NULL,
+      cnpj TEXT NULL UNIQUE,
+      created_at TEXT NOT NULL
+    );`;
 }
 
 /**
@@ -168,7 +215,7 @@ export function sqlTabelas(tipo: Banco['tipo']): string {
  *
  * 1. Restrições EXCLUDE: o próprio banco recusa dois agendamentos ativos sobrepostos para o
  *    mesmo profissional ou a mesma sala, mesmo que a gravação venha de fora do servidor
- *    (ex.: a Edge Function do WhatsApp). O servidor transforma a recusa em HTTP 409.
+ *    (ex.: o webhook do WhatsApp). O servidor transforma a recusa em HTTP 409.
  * 2. Row Level Security sem políticas: o Supabase publica as tabelas do schema "public" na
  *    API REST (chave anon). Como o login do AgendaFlex é pelo Firebase, ninguém deve ler os
  *    dados por esse caminho. Com RLS ligada e nenhuma política, os papéis anon e authenticated
@@ -178,6 +225,9 @@ export function sqlTabelas(tipo: Banco['tipo']): string {
 export function sqlExtrasSupabase(): string {
   const tabelas = TABELAS.map((t) => `'${t}'`).join(', ');
   return `
+    -- Índice de colunas acrescentadas por migração (aqui para constar também no SQL gerado)
+    CREATE INDEX IF NOT EXISTS idx_profissionais_email ON profissionais(clinica_id, email);
+
     CREATE SCHEMA IF NOT EXISTS extensions;
     CREATE EXTENSION IF NOT EXISTS btree_gist WITH SCHEMA extensions;
 
@@ -215,16 +265,167 @@ export function sqlExtrasSupabase(): string {
 
 export async function criarEsquema(banco: Banco): Promise<void> {
   await banco.script(sqlTabelas(banco.tipo));
+  await aplicarMigracoes(banco);
   if (banco.tipo === 'postgres') {
     await banco.script(sqlExtrasSupabase());
   }
+}
 
-  // Colunas da WhatsApp Cloud API (wamid, entrega, erro): bancos criados antes delas ganham as colunas aqui.
-  // O índice fica fora de sqlTabelas porque, num banco antigo, a coluna ainda não existe naquele ponto.
-  for (const coluna of ['wamid', 'entrega', 'erro']) {
-    await garantirColuna(banco, 'whatsapp_mensagens', coluna, 'TEXT NULL');
+// ---------------------------------------------------------------------------------------------
+// Migrações: ajustes em bancos criados por versões anteriores. Cada uma roda uma vez por banco.
+// Num banco novo, sqlTabelas já cria tudo no formato atual e as migrações não mudam nada.
+// ---------------------------------------------------------------------------------------------
+
+interface Migracao {
+  id: string;
+  executar(banco: Banco): Promise<void>;
+}
+
+const MIGRACOES: Migracao[] = [
+  {
+    // Colunas da WhatsApp Cloud API (wamid, entrega, erro) em bancos criados antes delas
+    id: '000_whatsapp_cloud_api',
+    async executar(banco) {
+      for (const coluna of ['wamid', 'entrega', 'erro']) {
+        await garantirColuna(banco, 'whatsapp_mensagens', coluna, 'TEXT NULL');
+      }
+      await banco.script(`CREATE INDEX IF NOT EXISTS idx_whatsapp_wamid ON whatsapp_mensagens(wamid);`);
+    },
+  },
+  {
+    // Multi-tenant: clinicas passa a pertencer a uma organização, e o CNPJ fica opcional
+    id: '001_organizacoes',
+    executar: migrarParaOrganizacoes,
+  },
+  {
+    // Profissional ganha e-mail: é por ele que o profissional se liga a um membro da Equipe
+    id: '002_email_profissionais',
+    async executar(banco) {
+      await garantirColuna(banco, 'profissionais', 'email', 'TEXT NULL');
+      await banco.script(`CREATE INDEX IF NOT EXISTS idx_profissionais_email ON profissionais(clinica_id, email);`);
+    },
+  },
+  {
+    // Novo papel na equipe: profissional (acesso restrito à própria agenda e ao próprio cadastro)
+    id: '003_papel_profissional',
+    executar: permitirPapelProfissional,
+  },
+];
+
+async function permitirPapelProfissional(banco: Banco): Promise<void> {
+  if (banco.tipo === 'postgres') {
+    await banco.script(`
+      ALTER TABLE organizacao_usuarios DROP CONSTRAINT IF EXISTS organizacao_usuarios_papel_check;
+      ALTER TABLE organizacao_usuarios ADD CONSTRAINT organizacao_usuarios_papel_check
+        CHECK (papel IN ('dono', 'membro', 'profissional'));
+    `);
+    return;
   }
-  await banco.script(`CREATE INDEX IF NOT EXISTS idx_whatsapp_wamid ON whatsapp_mensagens(wamid);`);
+  // SQLite: tabela criada já com o papel novo não precisa de nada
+  const tabela = await banco.um<{ sql: string }>(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'organizacao_usuarios'`);
+  if (tabela?.sql.includes("'profissional'")) return;
+
+  // Mesmo procedimento da 001: reconstrói a tabela com a nova restrição
+  await banco.script('PRAGMA foreign_keys = OFF');
+  try {
+    await banco.transacao(async (tx) => {
+      await tx.script(SQL_ORGANIZACAO_USUARIOS('organizacao_usuarios_nova'));
+      await tx.script(`
+        INSERT INTO organizacao_usuarios_nova (id, organizacao_id, email, papel, convidado_por, created_at, removido_em)
+          SELECT id, organizacao_id, email, papel, convidado_por, created_at, removido_em FROM organizacao_usuarios;
+        DROP TABLE organizacao_usuarios;
+        ALTER TABLE organizacao_usuarios_nova RENAME TO organizacao_usuarios;
+        CREATE INDEX IF NOT EXISTS idx_organizacao_usuarios_email ON organizacao_usuarios(email);
+      `);
+      const quebradas = await tx.todos(`PRAGMA foreign_key_check`);
+      if (quebradas.length > 0) throw new Error(`Migração 003: ${quebradas.length} referência(s) quebrada(s).`);
+    });
+  } finally {
+    await banco.script('PRAGMA foreign_keys = ON');
+  }
+}
+
+async function aplicarMigracoes(banco: Banco): Promise<void> {
+  const aplicadas = new Set((await banco.todos<{ id: string }>(`SELECT id FROM migracoes`)).map((m) => m.id));
+  for (const migracao of MIGRACOES) {
+    if (aplicadas.has(migracao.id)) continue;
+    await migracao.executar(banco);
+    await banco.executar(`INSERT INTO migracoes (id, aplicada_em) VALUES (?, ?)`, [migracao.id, new Date().toISOString()]);
+    console.log(`[AgendaFlex] Migração aplicada: ${migracao.id}`);
+  }
+}
+
+async function colunaExiste(banco: Banco, tabela: string, coluna: string): Promise<boolean> {
+  if (banco.tipo === 'postgres') {
+    const linha = await banco.um(
+      `SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?`,
+      [tabela, coluna],
+    );
+    return Boolean(linha);
+  }
+  const colunas = await banco.todos<{ name: string }>(`PRAGMA table_info(${tabela})`);
+  return colunas.some((c) => c.name === coluna);
+}
+
+/** Cria uma organização para cada clínica antiga, com nome único. Devolve clinica_id → organizacao_id. */
+async function organizacoesParaClinicasAntigas(tx: Banco): Promise<Map<string, string>> {
+  const mapa = new Map<string, string>();
+  const clinicas = await tx.todos<{ id: string; nome: string; created_at: string }>(`SELECT id, nome, created_at FROM clinicas ORDER BY created_at`);
+  for (const clinica of clinicas) {
+    let nome = clinica.nome;
+    for (let n = 2; await tx.um(`SELECT id FROM organizacoes WHERE nome_chave = ?`, [chaveDoNome(nome)]); n++) {
+      nome = `${clinica.nome} ${n}`;
+    }
+    const organizacaoId = crypto.randomUUID();
+    await tx.executar(`INSERT INTO organizacoes (id, nome, nome_chave, created_at) VALUES (?, ?, ?, ?)`, [
+      organizacaoId, nome, chaveDoNome(nome), clinica.created_at,
+    ]);
+    mapa.set(clinica.id, organizacaoId);
+  }
+  return mapa;
+}
+
+async function migrarParaOrganizacoes(banco: Banco): Promise<void> {
+  // Banco criado já no formato novo: nada a fazer
+  if (await colunaExiste(banco, 'clinicas', 'organizacao_id')) return;
+
+  if (banco.tipo === 'postgres') {
+    await banco.transacao(async (tx) => {
+      await tx.script(`ALTER TABLE clinicas ADD COLUMN organizacao_id TEXT REFERENCES organizacoes(id);`);
+      const mapa = await organizacoesParaClinicasAntigas(tx);
+      for (const [clinicaId, organizacaoId] of mapa) {
+        await tx.executar(`UPDATE clinicas SET organizacao_id = ? WHERE id = ?`, [organizacaoId, clinicaId]);
+      }
+      await tx.script(`
+        UPDATE clinicas SET cnpj = NULL WHERE cnpj = '';
+        ALTER TABLE clinicas ALTER COLUMN organizacao_id SET NOT NULL;
+        ALTER TABLE clinicas ALTER COLUMN cnpj DROP NOT NULL;
+        CREATE UNIQUE INDEX IF NOT EXISTS clinicas_organizacao_id_key ON clinicas(organizacao_id);
+      `);
+    });
+    return;
+  }
+
+  // SQLite não altera restrições de coluna: a tabela é reconstruída (procedimento oficial do SQLite).
+  // As chaves estrangeiras ficam desligadas durante a troca e são conferidas no fim.
+  await banco.script('PRAGMA foreign_keys = OFF');
+  try {
+    await banco.transacao(async (tx) => {
+      const mapa = await organizacoesParaClinicasAntigas(tx);
+      await tx.script(SQL_CLINICAS('clinicas_nova'));
+      const antigas = await tx.todos(`SELECT id, nome, cnpj, created_at FROM clinicas`);
+      for (const c of antigas) {
+        await tx.executar(`INSERT INTO clinicas_nova (id, organizacao_id, nome, cnpj, created_at) VALUES (?, ?, ?, ?, ?)`, [
+          c.id, mapa.get(c.id), c.nome, c.cnpj || null, c.created_at,
+        ]);
+      }
+      await tx.script(`DROP TABLE clinicas; ALTER TABLE clinicas_nova RENAME TO clinicas;`);
+      const quebradas = await tx.todos(`PRAGMA foreign_key_check`);
+      if (quebradas.length > 0) throw new Error(`Migração 001: ${quebradas.length} referência(s) quebrada(s).`);
+    });
+  } finally {
+    await banco.script('PRAGMA foreign_keys = ON');
+  }
 }
 
 async function garantirColuna(banco: Banco, tabela: string, coluna: string, definicao: string): Promise<void> {

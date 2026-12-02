@@ -20,7 +20,13 @@ const AGENDAMENTO_COM_DADOS = `
   JOIN procedimentos p ON p.id = a.procedimento_id
   WHERE a.id = ? AND a.deleted_at IS NULL`;
 
-export function carregarAgendamento(banco: Banco, id: string): Promise<Linha | undefined> {
+/**
+ * Agendamento com os dados do cliente e do procedimento.
+ * As rotas do painel passam a clínica da organização (id de outra organização = não encontrado);
+ * o webhook da Meta não tem organização e busca em todas.
+ */
+export function carregarAgendamento(banco: Banco, id: string, clinicaId?: string): Promise<Linha | undefined> {
+  if (clinicaId) return banco.um(`${AGENDAMENTO_COM_DADOS} AND a.clinica_id = ?`, [id, clinicaId]);
   return banco.um(AGENDAMENTO_COM_DADOS, [id]);
 }
 
@@ -141,9 +147,10 @@ export async function enviarPedidoConfirmacao(
   banco: Banco,
   whatsapp: ClienteWhatsapp,
   agendamentoId: string,
-  lembrete = false,
+  opcoes: { clinicaId: string; lembrete?: boolean },
 ): Promise<ResultadoEnvio> {
-  const ag = await carregarAgendamento(banco, agendamentoId);
+  const { clinicaId, lembrete = false } = opcoes;
+  const ag = await carregarAgendamento(banco, agendamentoId, clinicaId);
   if (!ag) throw naoEncontrado('Agendamento não encontrado.');
   return enviarERegistrar(banco, whatsapp, ag, 'Aguardando Confirmação', textoPedido(ag, lembrete), true);
 }
@@ -164,7 +171,10 @@ export async function aplicarResposta(tx: Banco, ag: Linha, estado: EstadoWhatsa
   if (ag.status === 'cancelado' && novoStatus === 'agendado') {
     await garantirSemChoque(
       tx,
-      { profissional_id: ag.profissional_id, local_id: ag.local_id, inicio: ag.data_hora_inicio, fim: ag.data_hora_fim, ignorarId: ag.id },
+      {
+        clinica_id: ag.clinica_id, profissional_id: ag.profissional_id, local_id: ag.local_id,
+        inicio: ag.data_hora_inicio, fim: ag.data_hora_fim, ignorarId: ag.id,
+      },
       'O horário já foi ocupado por outro cliente.',
     );
   }
@@ -244,6 +254,7 @@ async function processarMensagem(banco: Banco, whatsapp: ClienteWhatsapp, msg: a
         if (!atual) throw naoEncontrado('Agendamento não encontrado.');
         const novoStatus = await aplicarResposta(tx, atual, estado);
         await auditar(tx, {
+          clinica_id: ag.clinica_id,
           usuario: 'WhatsApp (cliente)',
           acao: `WHATSAPP_${estado.toUpperCase()}`,
           entidade: 'agendamentos',

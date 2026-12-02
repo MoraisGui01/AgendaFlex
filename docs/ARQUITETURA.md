@@ -26,6 +26,9 @@ arquivos de `dist/` em produção).
 O banco é escolhido pela variável `SUPABASE_DB_URL`: vazia, usa **SQLite** local; preenchida, usa o
 **Supabase** pela conexão PostgreSQL direta. O mesmo esquema e as mesmas consultas servem aos dois.
 
+O sistema é **multi-tenant**: o tenant é a **organização**. Cada organização tem uma clínica (a chave
+de todos os dados) e uma equipe de e-mails. Veja a [seção 3.6](#36-multi-tenant-organizações).
+
 ```mermaid
 flowchart LR
   subgraph Navegador
@@ -33,25 +36,26 @@ flowchart LR
     FB[Firebase Auth<br/>login Google]
   end
   subgraph "Processo Node (server.ts)"
-    MW[Express<br/>exigirLogin]
+    MW[Express<br/>exigirLogin<br/>exigirOrganizacao]
     R[Rotas<br/>server/rotas]
     D[Regras de domínio<br/>agenda.ts · horarios.ts]
     B[Interface Banco<br/>banco/conexao.ts]
   end
   SQLITE[(SQLite<br/>agendaflex.db)]
   PG[(Supabase<br/>SUPABASE_DB_URL)]
-  WH[Edge Function<br/>whatsapp-webhook]
-  ZAP[Provedor WhatsApp]
+  WH[Webhook público<br/>/api/whatsapp/webhook]
+  ZAP[WhatsApp Cloud API<br/>Meta]
   GOOGLE[Chaves públicas<br/>do Google JWKS]
 
   UI -- "ID Token" --> FB
-  UI -- "fetch /api + Bearer token" --> MW
+  UI -- "fetch /api + Bearer token<br/>+ X-Organizacao-Id" --> MW
   MW -- "valida assinatura" --> GOOGLE
   MW --> R --> D --> B
   R --> B
   B -- desenvolvimento --> SQLITE
   B -- produção --> PG
-  ZAP -- "resposta 1 / 2" --> WH --> PG
+  ZAP -- "resposta 1 / 2<br/>(assinada)" --> WH --> D
+  R -- "pedido de confirmação" --> ZAP
 ```
 
 | Camada | Tecnologia | Onde |
@@ -60,7 +64,7 @@ flowchart LR
 | Autenticação | Firebase Authentication (Google) + `jose` no servidor | `src/lib/firebase.ts`, `server/auth.ts` |
 | API | Express 4 + Zod | `server/` |
 | Persistência | SQLite (`better-sqlite3`) no desenvolvimento, Supabase (`pg`) em produção | `server/banco/` |
-| Integração WhatsApp | Supabase Edge Function (Deno) | `supabase/functions/` |
+| Integração WhatsApp | WhatsApp Cloud API (Meta), com modo simulado | `server/whatsapp/`, `server/rotas/whatsapp*.ts` |
 
 ---
 
@@ -78,17 +82,22 @@ AgendaFlex/
 │   ├── horarios.ts              Regras de horário PURAS (sem banco): expediente, intervalo, slots livres
 │   ├── agenda.ts                Regras de agenda que consultam o banco: recursos ativos, choques
 │   ├── auditoria.ts             Gravação do log de auditoria (LGPD)
+│   ├── organizacoes.ts          Tenant: nome único, criação com clínica e dono, vínculos da equipe
+│   ├── whatsapp/                Cliente da WhatsApp Cloud API e regras da confirmação
 │   ├── banco/
 │   │   ├── conexao.ts           Interface Banco + adaptadores SQLite e Supabase (PostgreSQL) + transações
 │   │   ├── esquema.ts           Esquema único (CREATE TABLE IF NOT EXISTS) + proteções do Supabase
-│   │   └── semente.ts           Dados de demonstração quando o banco está vazio
+│   │   └── semente.ts           Dados de demonstração para uma organização vazia (ids novos a cada carga)
 │   └── rotas/                   Um roteador Express por módulo funcional
 │       ├── cadastros.ts         CRUD genérico de locais, profissionais, clientes, procedimentos
 │       ├── agendamentos.ts      Disponibilidade, agendar, mudar status, procedimentos extras
 │       ├── listaEspera.ts       Lista de espera
-│       ├── whatsapp.ts          Simulação das confirmações por WhatsApp
+│       ├── organizacoes.ts      /auth/me, criar organização, dados da organização atual
+│       ├── equipe.ts            Convites e remoção de acesso
+│       ├── whatsapp.ts          Painel do WhatsApp: mensagens, lembrete, resposta manual/simulada
+│       ├── whatsappWebhook.ts   Webhook público da Meta (assinatura X-Hub-Signature-256)
 │       ├── relatorios.ts        Indicadores e log de auditoria
-│       └── sessao.ts            /auth/me e auditoria de login/logoff
+│       └── sessao.ts            Auditoria de login/logoff
 ├── src/                         FRONT-END
 │   ├── main.tsx                 Montagem do React
 │   ├── App.tsx                  Provedores + tabela de páginas por caminho
@@ -104,11 +113,12 @@ AgendaFlex/
 │   ├── ui/                      Componentes visuais reutilizáveis (Botao, Modal, Selo…)
 │   └── paginas/                 Telas (uma por rota) e cadastros/ (tela genérica + formulários)
 ├── scripts/
+│   ├── demonstracao.ts              npm run demo: dados de exemplo numa organização vazia
 │   └── gerar-migracao-supabase.ts   Gera a migração do Supabase a partir de esquema.ts
 ├── tests/                       node:test + Supertest (SQLite e, opcionalmente, PostgreSQL)
 └── supabase/
     ├── migrations/001_agendaflex.sql    GERADO: tabelas + EXCLUDE + RLS
-    └── functions/whatsapp-webhook/      Recebe as respostas reais do WhatsApp
+    └── functions/whatsapp-webhook/      Webhook antigo (provedor genérico); o atual fica no servidor
 ```
 
 **Critério de organização:**
@@ -128,8 +138,8 @@ AgendaFlex/
 
 ```text
 abrirBanco(SUPABASE_DB_URL) → SQLite se não houver URL, Supabase se houver
-criarEsquema(banco)        → cria tabelas que faltam (+ EXCLUDE e RLS no Supabase)
-popularSeVazio(banco)      → insere dados de demonstração na primeira execução
+criarEsquema(banco)        → cria tabelas que faltam, aplica migrações pendentes (+ EXCLUDE e RLS no Supabase)
+garantirDonoDemonstracao   → liga DONO_ORGANIZACAO_DEMO à organização da versão anterior, se ela não tiver dono
 criarApi(banco)            → app Express com todas as rotas
 PRODUCAO ? express.static(dist) : vite.middlewares
 app.listen(3000)
@@ -142,6 +152,7 @@ SIGTERM / SIGINT           → fecha o servidor e a conexão com o banco
 sequenceDiagram
   participant F as Front (api.ts)
   participant A as exigirLogin (auth.ts)
+  participant O as exigirOrganizacao (auth.ts)
   participant R as Rota (rotas/*.ts)
   participant V as validar (http.ts + Zod)
   participant T as banco.transacao
@@ -149,15 +160,18 @@ sequenceDiagram
   participant L as auditar
   participant E as tratadorDeErros
 
-  F->>A: POST /api/agendamentos (Bearer token)
-  A->>A: jwtVerify + ALLOWED_EMAILS
-  A->>R: req.usuario preenchido
+  F->>A: POST /api/agendamentos (Bearer token + X-Organizacao-Id)
+  A->>A: jwtVerify
+  A->>O: req.usuario preenchido
+  O->>O: vínculo ativo do e-mail com a organização?
+  O->>R: req.organizacao = { id, papel, clinicaId }
   R->>V: valida o corpo
   R->>T: abre transação (fila + lock)
-  T->>D: carregarRecursos, garantirExpediente, garantirSemChoque
-  T->>T: INSERT agendamento + mensagem WhatsApp
+  T->>D: carregarRecursos(clinicaId), garantirExpediente, garantirSemChoque
+  T->>T: INSERT agendamento
   T->>L: INSERT logs_auditoria
   T-->>R: COMMIT
+  R->>R: enviarPedidoConfirmacao (WhatsApp, fora da transação)
   R-->>F: 201 JSON
   Note over R,E: Qualquer ErroHttp lançado vira<br/>{ error } com o status certo
 ```
@@ -166,14 +180,16 @@ sequenceDiagram
 
 | Módulo | Responsabilidade | Depende de |
 | --- | --- | --- |
-| `config.ts` | Única fonte de variáveis de ambiente e constantes (`PORTA`, `CLINICA_ID`) | `dotenv` |
+| `config.ts` | Única fonte de variáveis de ambiente e constantes (`PORTA`, `SUPABASE_DB_URL`, `DONO_ORGANIZACAO_DEMO`) | `dotenv` |
 | `http.ts` | Infraestrutura HTTP: `ErroHttp`, `rota()`, `validar()`, `tratadorDeErros` | Express, Zod |
-| `auth.ts` | Autenticação e identificação do operador para a auditoria | `jose`, `config` |
+| `auth.ts` | Login (`exigirLogin`), tenant da requisição (`exigirOrganizacao`, `exigirDono`) e operador da auditoria | `jose`, `config`, `organizacoes` |
+| `organizacoes.ts` | Nome único, criação de organização com clínica e dono, vínculos da equipe | `banco`, `http` |
 | `validacao.ts` | Contratos de entrada (esquemas Zod) | `horarios` |
 | `horarios.ts` | Cálculo puro de horários; não conhece banco nem HTTP | — |
 | `agenda.ts` | Regras de agenda que precisam do banco; lança `ErroHttp` | `banco`, `horarios`, `http` |
 | `auditoria.ts` | Registro de quem fez o quê | `banco` |
 | `banco/*` | Acesso a dados independente do SGBD | `better-sqlite3`, `pg` |
+| `whatsapp/*` | Envio pela Cloud API, interpretação das respostas, webhook | `banco`, `agenda`, `auditoria` |
 | `rotas/*` | Orquestração: valida, abre transação, chama regras, grava, audita | todos acima |
 
 As dependências seguem uma direção só: **rotas → domínio → banco**. `horarios.ts` está no centro e
@@ -181,13 +197,20 @@ não depende de nada, por isso é o arquivo mais fácil de testar.
 
 ### 3.4 API REST
 
-Todas as rotas abaixo exigem `Authorization: Bearer <ID Token do Firebase>`, exceto `/api/health`.
+Públicas: `/api/health` e o webhook da Meta. As demais exigem `Authorization: Bearer <ID Token do
+Firebase>`; as marcadas com **org** exigem também `X-Organizacao-Id` de uma organização em que a
+conta tem vínculo ativo (sem cabeçalho → 400; sem vínculo → 403 com `codigo: SEM_ACESSO_ORGANIZACAO`).
 
 | Método | Rota | Descrição |
 | --- | --- | --- |
 | GET | `/api/health` | Situação do servidor (pública) |
-| GET | `/api/auth/me` | Confirma que a conta tem acesso |
-| POST | `/api/auth/audit` | Registra `LOGIN_GOOGLE` / `LOGOFF_GOOGLE` |
+| GET · POST | `/api/whatsapp/webhook` | Verificação e eventos da Meta (pública, assinada) |
+| GET | `/api/auth/me` | Conta + organizações em que é dona ou membro |
+| POST | `/api/organizacoes` | Cria organização (nome único), clínica e vínculo de dono |
+| GET · PUT | `/api/organizacao` | **org** Dados da organização e da clínica; `PUT` só dono |
+| GET · POST | `/api/equipe` | **org** Lista a equipe / convida por e-mail (só dono) |
+| DELETE | `/api/equipe/:id` | **org** Remove o acesso (só dono; mantém ao menos um dono) |
+| POST | `/api/auth/audit` | **org** Registra `LOGIN_GOOGLE` / `LOGOFF_GOOGLE` |
 | GET · POST | `/api/{locais,profissionais,clientes,procedimentos}` | Lista (com `search` e `status`, filtrados no banco) e cria |
 | PUT · DELETE | `/api/{cadastro}/:id` | Edita parcialmente / arquiva (exclusão lógica) |
 | GET | `/api/disponibilidade` | Horários livres para profissional + local + procedimento + data |
@@ -196,12 +219,16 @@ Todas as rotas abaixo exigem `Authorization: Bearer <ID Token do Firebase>`, exc
 | POST | `/api/agendamentos/:id/extras` | Procedimento extra (soma valor e duração) |
 | GET · POST | `/api/lista-espera` | Lista / inscreve |
 | PATCH | `/api/lista-espera/:id/status` | `aguardando`, `atendido`, `cancelado` |
-| GET | `/api/whatsapp/mensagens` | Últimas 30 mensagens |
-| POST | `/api/whatsapp/simular` | Simula a resposta do cliente |
+| GET | `/api/whatsapp/status` | Modo real ou simulado |
+| GET | `/api/whatsapp/mensagens` | Últimas 30 mensagens da organização |
+| POST | `/api/whatsapp/lembrete/:id` | Reenvia o pedido de confirmação |
+| POST | `/api/whatsapp/simular` | Registra a resposta do cliente (manual ou simulada) |
 | GET | `/api/relatorios?from&to` | Indicadores do período |
 | GET | `/api/logs-auditoria?limit` | Últimos registros de auditoria (máx. 200) |
 
-Erros sempre têm o formato `{ "error": "mensagem" }`, com status 400 (dados inválidos),
+As rotas de cadastros, agenda, lista de espera, WhatsApp (painel) e relatórios são todas **org**.
+
+Erros sempre têm o formato `{ "error": "mensagem" }` (com `codigo` quando o front precisa reagir), com status 400 (dados inválidos),
 401/403 (login), 404 (não encontrado), 409 (conflito de horário) ou 500. A recusa da restrição
 `EXCLUDE` do Supabase (código `23P01`) também vira 409.
 
@@ -222,18 +249,53 @@ Em paralelo, `whatsapp_status` vai de `Aguardando Confirmação` para `Confirmad
 
 ---
 
+### 3.6 Multi-tenant (organizações)
+
+```mermaid
+erDiagram
+  organizacoes ||--|| clinicas : "tem uma"
+  organizacoes ||--o{ organizacao_usuarios : "equipe (e-mail + papel)"
+  clinicas ||--o{ dados_da_clinica : "clinica_id (locais, clientes, agenda...)"
+```
+
+- **Tenant = organização.** A tabela `organizacoes` guarda o nome e a `nome_chave` única (minúsculas,
+  sem acentos, espaços normalizados). Cada organização tem **exatamente uma** clínica
+  (`clinicas.organizacao_id` é `UNIQUE`), criada junto com ela.
+- **Os dados continuam com `clinica_id`.** Como a relação é 1:1, filtrar pela clínica da organização
+  isola tudo sem reescrever as tabelas. Quem decide o acesso é sempre a organização.
+- **Acesso por e-mail.** `organizacao_usuarios` liga e-mail (verificado pelo Google) e papel (`dono` ou
+  `membro`). O convite é o próprio vínculo: não há aceite. A remoção é lógica (`removido_em`), e
+  reconvidar reativa a linha.
+- **Resolução por requisição.** `exigirOrganizacao` lê `X-Organizacao-Id`, confere o vínculo e preenche
+  `req.organizacao.clinicaId`. Toda listagem e toda busca por id filtram por essa clínica, então um id de
+  outra organização se comporta como inexistente (404). As funções de domínio (`carregarRecursos`,
+  `faixasOcupadas`, `garantirSemChoque`, `auditar`, `carregarAgendamento`) recebem a clínica por parâmetro.
+- **Profissional = membro pelo e-mail.** `profissionais.email` (opcional, único entre os não
+  arquivados da clínica) é o mesmo e-mail de `organizacao_usuarios`. `GET /api/equipe` devolve
+  `profissional_id` e `profissional_nome` de cada membro; a tela Equipe oferece convidar os
+  profissionais que ainda não têm acesso. O convite continua sendo ato do dono: cadastrar um
+  profissional não dá acesso ao sistema.
+- **WhatsApp.** O webhook da Meta não tem login nem organização: ele acha o agendamento pela mensagem
+  citada ou pelo telefone, em todas as organizações, e usa o `clinica_id` do próprio agendamento. O
+  número de WhatsApp é um só para todas as organizações (limitação conhecida, seção 9).
+- **Organização nova começa vazia.** `npm run demo` popula uma organização com dados de exemplo
+  (ids gerados a cada carga, para não colidir entre organizações).
+
+---
+
 ## 4. Front-end
 
 ### 4.1 Composição da aplicação
 
 ```text
 <App>
-  <ProvedorAutenticacao>        estado do login (Firebase + /api/auth/me)
+  <ProvedorAutenticacao>        login (Firebase) + organizações (/api/auth/me) + organização escolhida
     <ProvedorNavegacao>         caminho atual + função ir()
       <Conteudo>
-        verificando? → spinner
-        sem usuário? → <LoginPagina>
-        senão        → <Estrutura> (menu + cabeçalho)  →  PAGINAS[caminho]
+        verificando?       → spinner
+        sem usuário?       → <LoginPagina>
+        sem organização?   → <EscolhaDeOrganizacao> (cria a primeira ou escolhe entre várias)
+        senão              → <Estrutura> (menu + organização + Trocar) → PAGINAS[caminho] (key = organização)
     <Toaster>                   notificações (sonner)
 ```
 
@@ -284,13 +346,17 @@ erDiagram
   `substr(data, 1, 10)` funcionem igual no SQLite e no PostgreSQL.
 - **Campos JSON em texto**: `locais.horario_func` e `profissionais.procedimentos_vinculados`.
 - **Exclusão lógica**: `deleted_at` + `status = 'inativo'`; nada é apagado.
-- **Multi-clínica preparada, instância única**: toda tabela tem `clinica_id`, mas o servidor usa a
-  constante `CLINICA_ID` (uma clínica por instalação).
+- **Multi-tenant por organização**: toda tabela de dados tem `clinica_id`, e cada organização tem uma
+  clínica. O servidor nunca usa uma clínica fixa: ela vem de `req.organizacao` (seção 3.6).
 - **Busca nos cadastros feita no banco**: `LOWER(campo) LIKE ?`, com `%` e `_` do usuário tratados
   como texto. No SQLite, `lower()` é substituída pela versão do JavaScript para converter letras
   acentuadas igual ao PostgreSQL. Índices `(clinica_id, created_at DESC)` atendem a listagem.
 - **Restrições no banco** (`CHECK`) duplicam as validações do Zod para estados e valores.
-- **Migração idempotente**: `CREATE TABLE IF NOT EXISTS` em toda inicialização.
+- **Migrações**: `CREATE TABLE IF NOT EXISTS` em toda inicialização cria o formato atual; a tabela
+  `migracoes` registra os ajustes já aplicados em bancos antigos (`000_whatsapp_cloud_api`,
+  `001_organizacoes`, `002_email_profissionais`). Índices de colunas criadas por migração ficam na
+  migração (e em `sqlExtrasSupabase`), nunca em `sqlTabelas`, que roda antes dela. No SQLite, a 001 reconstrói `clinicas` pelo procedimento oficial (o SQLite não
+  altera restrições de coluna); no PostgreSQL, usa `ALTER TABLE`.
 
 ### 5.3 SQLite e Supabase
 
@@ -320,13 +386,11 @@ conteúdo, para quem prefere aplicar pelo SQL Editor ou pela Supabase CLI.
 - `agendamentos_sem_choque_profissional` e `agendamentos_sem_choque_local`: restrições `EXCLUDE` que
   recusam sobreposição de agendamentos ativos (não cancelados e não arquivados);
 - RLS ligada em todas as tabelas, sem políticas: os papéis `anon` e `authenticated` da API REST
-  não veem nada. O servidor conecta como `postgres` (dono das tabelas) e a Edge Function usa a
-  `service_role`, que ignoram a RLS.
+  não veem nada. O servidor conecta como `postgres` (dono das tabelas), que ignora a RLS.
 
-**Edge Function `whatsapp-webhook`.** Usa as mesmas tabelas que o servidor. Valida o segredo
-`WHATSAPP_WEBHOOK_SECRET` (sem segredo configurado, recusa tudo), aplica a mesma regra de status da
-rota `/api/whatsapp/simular` e devolve 409 quando a restrição `EXCLUDE` impede reativar um horário
-já ocupado.
+**Edge Function `supabase/functions/whatsapp-webhook`.** É o webhook antigo, para provedores que
+enviam `{ agendamento_id, resposta }`. O caminho atual é o webhook da Meta no próprio servidor. Ela
+grava a auditoria com o `clinica_id` do agendamento, então continua compatível com o multi-tenant.
 
 ---
 
@@ -365,7 +429,7 @@ já ocupado.
 
 | Padrão | Onde | Como aparece |
 | --- | --- | --- |
-| **Chain of Responsibility** | Middlewares Express | `express.json` → `exigirLogin` → roteadores → 404 → `tratadorDeErros`. |
+| **Chain of Responsibility** | Middlewares Express | `express.json` → `exigirLogin` → rotas da conta → `exigirOrganizacao` → roteadores → 404 → `tratadorDeErros`. |
 | **Strategy** | `criarApi(banco, autenticacao)` | A estratégia de autenticação é trocável; os testes injetam um usuário fixo. |
 | **Unit of Work** | `banco.transacao(fn)` | Agrupa todas as escritas e a auditoria; `COMMIT` ou `ROLLBACK` juntos. |
 | **Template Method / CRUD genérico orientado a configuração** | `CADASTROS` + `registrar()` | O fluxo (listar, criar, editar, arquivar) é fixo; cada cadastro só informa tabela, colunas, esquema e sigla. |
@@ -389,7 +453,8 @@ já ocupado.
 | --- | --- | --- |
 | **Soft Delete** | `DELETE /api/{cadastro}/:id` | Marca `deleted_at`; consultas filtram `deleted_at IS NULL`. |
 | **Audit Log** | `auditoria.ts` | Toda escrita grava usuário, ação, entidade e detalhes, na mesma transação. |
-| **Lista de permissão** | `ALLOWED_EMAILS` | Só e-mails verificados da lista entram. |
+| **Isolamento por tenant** | `exigirOrganizacao` + filtro por `clinica_id` | Cada requisição só enxerga a clínica da organização escolhida; id alheio dá 404. |
+| **Controle de acesso por papel** | `exigirDono` | Convidar, remover e editar a organização só para o dono. |
 | **Tokens sem estado (JWT/JWKS)** | `auth.ts` | O servidor valida a assinatura com as chaves públicas do Google; não guarda sessão. |
 | **Consultas parametrizadas** | todo o acesso a dados | Valores sempre por `?`; nomes de tabela vêm só da configuração interna. |
 | **Row Level Security (negar tudo)** | `sqlExtrasSupabase()` | A API REST pública do Supabase não enxerga nenhuma tabela. |
@@ -413,13 +478,17 @@ já ocupado.
 | Arquivo | Tipo | O que cobre |
 | --- | --- | --- |
 | `tests/horarios.test.ts` | Unitário | Conversão de horas, sobreposição, expediente, intervalo e slots livres. |
+| `tests/organizacoes.test.ts` | Integração | Migração de banco antigo, primeiro acesso, nome único, convites e papéis, troca entre organizações e **isolamento** (listas, leitura e escrita por id, uso de cadastros alheios). |
+| `tests/whatsapp.test.ts` | Integração | Webhook da Meta (verificação, assinatura, respostas, entrega), envio e lembrete. |
 | `tests/api.test.ts` | Integração | CRUD de cadastro, validação, disponibilidade e choque de horário, expediente e vínculo profissional–procedimento, procedimento extra, cancelamento pelo WhatsApp, lista de espera, busca e filtro de cadastros, relatório e auditoria, conversão de parâmetros para o PostgreSQL. |
 
-Os testes de API usam `abrirBancoMemoria()` (SQLite `:memory:`) e trocam o middleware de login por
-um que preenche `req.usuario`. Essa troca só é possível porque `criarApi` recebe a autenticação
-como parâmetro (injeção de dependência).
+Os testes de API usam `tests/apoio.ts`: SQLite `:memory:`, uma organização "Clínica de Teste" com
+dados de demonstração e um middleware de login que lê o e-mail do cabeçalho `X-Teste-Email` (para
+simular várias contas). Essa troca só é possível porque `criarApi` recebe a autenticação como
+parâmetro (injeção de dependência).
 
-Com `TEST_SUPABASE_DB_URL`, o mesmo arquivo roda contra um PostgreSQL e ativa dois testes a mais:
+Com `TEST_SUPABASE_DB_URL`, `api.test.ts` e `organizacoes.test.ts` rodam contra um PostgreSQL (um
+arquivo de cada vez) e `api.test.ts` ativa dois testes a mais:
 a restrição `EXCLUDE` recusando sobreposição e a RLS ligada em todas as tabelas. **As tabelas do
 AgendaFlex nesse banco são apagadas antes dos testes**, então use um banco descartável:
 
@@ -455,8 +524,10 @@ Observações encontradas durante a análise do código, úteis para a evoluçã
 
 1. **Fila por processo**: `criarFila()` serializa escritas só dentro de um processo; entre instâncias,
    a proteção vem do `pg_advisory_xact_lock` e das restrições `EXCLUDE` do Supabase. Com SQLite, use uma instância só.
-2. **`CLINICA_ID` fixo**: para atender várias clínicas, seria preciso uma tabela usuário → clínica,
-   filtrar por ela nas rotas e tirar a constante.
+2. **Um número de WhatsApp para todas as organizações**: as variáveis `WHATSAPP_*` são globais. Se
+   o mesmo telefone for cliente em duas organizações e responder sem citar a mensagem, vale o próximo
+   agendamento pendente entre todas. Um número por organização exigiria guardar as credenciais da
+   Meta por organização.
 3. **Pooler do Supabase**: prefira o *Session pooler* (porta 5432). O *Transaction pooler* (porta 6543)
    deve funcionar, porque a trava é por transação e o `pg` não usa comandos preparados com nome,
    mas não foi testado.

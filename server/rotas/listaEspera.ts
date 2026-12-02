@@ -1,9 +1,8 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import { operador } from '../auth.ts';
+import { operador, organizacaoDe } from '../auth.ts';
 import { auditar } from '../auditoria.ts';
 import type { Banco } from '../banco/conexao.ts';
-import { CLINICA_ID } from '../config.ts';
 import { naoEncontrado, rota, validar } from '../http.ts';
 import { listaEsperaSchema, statusListaEsperaSchema } from '../validacao.ts';
 
@@ -25,7 +24,7 @@ export function rotasListaEspera(banco: Banco): Router {
          JOIN locais l ON l.id = le.local_id
          WHERE le.clinica_id = ?
          ORDER BY le.data_desejada, le.created_at`,
-        [CLINICA_ID],
+        [organizacaoDe(req).clinicaId],
       );
       res.json(status === 'todos' ? linhas : linhas.filter((l) => l.status === status));
     }),
@@ -35,6 +34,7 @@ export function rotasListaEspera(banco: Banco): Router {
     '/lista-espera',
     rota(async (req, res) => {
       const dados = validar(listaEsperaSchema, req.body);
+      const { clinicaId } = organizacaoDe(req);
 
       const id = crypto.randomUUID();
       const agora = new Date().toISOString();
@@ -50,7 +50,7 @@ export function rotasListaEspera(banco: Banco): Router {
         for (const [tabela, idCadastro, nome] of verificacoes) {
           const existe = await tx.um(`SELECT id FROM ${tabela} WHERE id = ? AND clinica_id = ? AND deleted_at IS NULL`, [
             idCadastro,
-            CLINICA_ID,
+            clinicaId,
           ]);
           if (!existe) throw naoEncontrado(`${nome} não encontrado.`);
         }
@@ -58,9 +58,10 @@ export function rotasListaEspera(banco: Banco): Router {
         await tx.executar(
           `INSERT INTO lista_espera (id, clinica_id, cliente_id, profissional_id, procedimento_id, local_id, data_desejada, observacoes, status, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'aguardando', ?)`,
-          [id, CLINICA_ID, dados.cliente_id, dados.profissional_id, dados.procedimento_id, dados.local_id, dados.data_desejada, dados.observacoes, agora],
+          [id, clinicaId, dados.cliente_id, dados.profissional_id, dados.procedimento_id, dados.local_id, dados.data_desejada, dados.observacoes, agora],
         );
         await auditar(tx, {
+          clinica_id: clinicaId,
           usuario: operador(req),
           acao: 'INSCRICAO_LISTA_ESPERA',
           entidade: 'lista_espera',
@@ -78,14 +79,16 @@ export function rotasListaEspera(banco: Banco): Router {
     '/lista-espera/:id/status',
     rota(async (req, res) => {
       const { status } = validar(statusListaEsperaSchema, req.body);
+      const { clinicaId } = organizacaoDe(req);
 
       // Leitura do status anterior dentro da transação, para a auditoria registrar o valor certo
       await banco.transacao(async (tx) => {
-        const atual = await tx.um(`SELECT * FROM lista_espera WHERE id = ? AND clinica_id = ?`, [req.params.id, CLINICA_ID]);
+        const atual = await tx.um(`SELECT * FROM lista_espera WHERE id = ? AND clinica_id = ?`, [req.params.id, clinicaId]);
         if (!atual) throw naoEncontrado('Pedido da lista de espera não encontrado.');
 
         await tx.executar(`UPDATE lista_espera SET status = ? WHERE id = ?`, [status, atual.id]);
         await auditar(tx, {
+          clinica_id: clinicaId,
           usuario: operador(req),
           acao: `LISTA_ESPERA_${status.toUpperCase()}`,
           entidade: 'lista_espera',

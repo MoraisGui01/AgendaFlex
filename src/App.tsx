@@ -6,9 +6,12 @@ import { Estrutura } from './layout/Estrutura';
 import { ProvedorNavegacao, useNavegacao } from './navegacao';
 import { AgendaPagina } from './paginas/Agenda';
 import { AtendimentoPagina } from './paginas/Atendimento';
+import { EquipePagina } from './paginas/Equipe';
 import { ClientesPagina, LocaisPagina, ProcedimentosPagina, ProfissionaisPagina } from './paginas/cadastros';
 import { InicioPagina } from './paginas/Inicio';
 import { LoginPagina } from './paginas/Login';
+import { OrganizacaoPagina } from './paginas/Organizacao';
+import { EscolhaDeOrganizacao } from './paginas/Organizacoes';
 import { RelatoriosPagina } from './paginas/Relatorios';
 
 const PAGINAS: Record<string, ComponentType> = {
@@ -20,10 +23,12 @@ const PAGINAS: Record<string, ComponentType> = {
   '/admin/profissionais': ProfissionaisPagina,
   '/admin/clientes': ClientesPagina,
   '/admin/procedimentos': ProcedimentosPagina,
+  '/admin/equipe': EquipePagina,
+  '/admin/organizacao': OrganizacaoPagina,
 };
 
 function Conteudo() {
-  const { usuario, verificando } = useAutenticacao();
+  const { usuario, verificando, organizacao } = useAutenticacao();
   const { caminho } = useNavegacao();
 
   if (verificando) {
@@ -34,11 +39,14 @@ function Conteudo() {
     );
   }
   if (!usuario) return <LoginPagina />;
+  // Primeiro acesso cria a organização; com mais de uma, a pessoa escolhe em qual entrar
+  if (!organizacao) return <EscolhaDeOrganizacao />;
 
   const Pagina = PAGINAS[caminho] ?? InicioPagina;
   return (
     <Estrutura>
-      <Pagina />
+      {/* key: trocar de organização remonta a página e recarrega os dados */}
+      <Pagina key={organizacao.id} />
     </Estrutura>
   );
 }

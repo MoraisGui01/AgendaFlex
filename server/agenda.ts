@@ -1,5 +1,4 @@
 import type { Banco, Linha } from './banco/conexao.ts';
-import { CLINICA_ID } from './config.ts';
 import { conflito, naoEncontrado, requisicaoInvalida } from './http.ts';
 import { type Faixa, type HorarioFuncionamento, paraMinutos, separarDataHora, validarExpediente } from './horarios.ts';
 
@@ -15,10 +14,10 @@ export interface Recursos {
   procedimento: Linha;
 }
 
-async function ativo(banco: Banco, tabela: string, id: string, mensagem: string): Promise<Linha> {
+async function ativo(banco: Banco, clinicaId: string, tabela: string, id: string, mensagem: string): Promise<Linha> {
   const linha = await banco.um(
     `SELECT * FROM ${tabela} WHERE id = ? AND clinica_id = ? AND deleted_at IS NULL AND status = 'ativo'`,
-    [id, CLINICA_ID],
+    [id, clinicaId],
   );
   if (!linha) throw naoEncontrado(mensagem);
   return linha;
@@ -34,14 +33,16 @@ export function profissionalAtende(profissional: Linha, procedimentoId: string):
   return vinculados.length === 0 || vinculados.includes(procedimentoId);
 }
 
+/** Carrega os cadastros ativos da clínica; um id de outra organização dá 404, como se não existisse. */
 export async function carregarRecursos(
   banco: Banco,
+  clinicaId: string,
   ids: { cliente_id?: string; profissional_id: string; local_id: string; procedimento_id: string },
 ): Promise<Recursos> {
-  const cliente = ids.cliente_id ? await ativo(banco, 'clientes', ids.cliente_id, 'Cliente não encontrado ou inativo.') : {};
-  const profissional = await ativo(banco, 'profissionais', ids.profissional_id, 'Profissional não encontrado ou inativo.');
-  const procedimento = await ativo(banco, 'procedimentos', ids.procedimento_id, 'Procedimento não encontrado ou inativo.');
-  const local = await ativo(banco, 'locais', ids.local_id, 'Local não encontrado ou inativo.');
+  const cliente = ids.cliente_id ? await ativo(banco, clinicaId, 'clientes', ids.cliente_id, 'Cliente não encontrado ou inativo.') : {};
+  const profissional = await ativo(banco, clinicaId, 'profissionais', ids.profissional_id, 'Profissional não encontrado ou inativo.');
+  const procedimento = await ativo(banco, clinicaId, 'procedimentos', ids.procedimento_id, 'Procedimento não encontrado ou inativo.');
+  const local = await ativo(banco, clinicaId, 'locais', ids.local_id, 'Local não encontrado ou inativo.');
 
   if (!profissionalAtende(profissional, ids.procedimento_id)) {
     throw requisicaoInvalida('Este procedimento não está vinculado ao profissional selecionado.');
@@ -58,6 +59,7 @@ export async function carregarRecursos(
 /** Faixas já ocupadas no dia pelo profissional ou pelo local (cancelados não contam). */
 export async function faixasOcupadas(
   banco: Banco,
+  clinicaId: string,
   data: string,
   profissionalId: string,
   localId: string,
@@ -65,11 +67,11 @@ export async function faixasOcupadas(
 ): Promise<Faixa[]> {
   const linhas = await banco.todos<{ data_hora_inicio: string; data_hora_fim: string }>(
     `SELECT data_hora_inicio, data_hora_fim FROM agendamentos
-     WHERE deleted_at IS NULL AND status != 'cancelado'
+     WHERE clinica_id = ? AND deleted_at IS NULL AND status != 'cancelado'
        AND substr(data_hora_inicio, 1, 10) = ?
        AND (profissional_id = ? OR local_id = ?)
        AND id != ?`,
-    [data, profissionalId, localId, ignorarId ?? ''],
+    [clinicaId, data, profissionalId, localId, ignorarId ?? ''],
   );
   return linhas.map((l) => ({
     inicio: paraMinutos(separarDataHora(l.data_hora_inicio).hora),
@@ -80,16 +82,16 @@ export async function faixasOcupadas(
 /** Lança 409 se o intervalo [inicio, fim) chocar com outro atendimento do profissional ou do local. */
 export async function garantirSemChoque(
   banco: Banco,
-  dados: { profissional_id: string; local_id: string; inicio: string; fim: string; ignorarId?: string },
+  dados: { clinica_id: string; profissional_id: string; local_id: string; inicio: string; fim: string; ignorarId?: string },
   mensagemExtra = '',
 ): Promise<void> {
   const choque = await banco.um<{ profissional_id: string }>(
     `SELECT profissional_id FROM agendamentos
-     WHERE deleted_at IS NULL AND status != 'cancelado'
+     WHERE clinica_id = ? AND deleted_at IS NULL AND status != 'cancelado'
        AND (profissional_id = ? OR local_id = ?)
        AND data_hora_inicio < ? AND data_hora_fim > ?
        AND id != ?`,
-    [dados.profissional_id, dados.local_id, dados.fim, dados.inicio, dados.ignorarId ?? ''],
+    [dados.clinica_id, dados.profissional_id, dados.local_id, dados.fim, dados.inicio, dados.ignorarId ?? ''],
   );
   if (choque) {
     const motivo =
