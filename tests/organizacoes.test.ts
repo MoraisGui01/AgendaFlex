@@ -26,8 +26,15 @@ describe(`Migração de um banco da versão anterior (${banco})`, () => {
       INSERT INTO clinicas VALUES ('${CLINICA_DEMONSTRACAO}', 'Clínica Integrada AgendaFlex', '12.345.678/0001-95', '2026-01-01T00:00:00.000Z');
     `);
     await antigo.script(sqlTabelas(antigo.tipo));
-    // Profissionais ainda sem e-mail
+    // Profissionais ainda sem e-mail; equipe ainda sem o papel profissional
     await antigo.script(`ALTER TABLE profissionais DROP COLUMN email;`);
+    await antigo.script(`
+      DROP TABLE organizacao_usuarios;
+      CREATE TABLE organizacao_usuarios (
+        id TEXT PRIMARY KEY, organizacao_id TEXT NOT NULL REFERENCES organizacoes(id), email TEXT NOT NULL,
+        papel TEXT NOT NULL CHECK (papel IN ('dono', 'membro')), convidado_por TEXT NOT NULL,
+        created_at TEXT NOT NULL, removido_em TEXT NULL, UNIQUE (organizacao_id, email));
+    `);
     await antigo.executar(
       `INSERT INTO locais (id, clinica_id, nome, endereco, horario_func, created_at) VALUES ('loc-antigo', ?, 'Sala 1', 'Rua 1, 100', '{}', ?)`,
       [CLINICA_DEMONSTRACAO, new Date().toISOString()],
@@ -50,8 +57,15 @@ describe(`Migração de um banco da versão anterior (${banco})`, () => {
     assert.ok(await antigo.um(`SELECT id FROM locais WHERE id = 'loc-antigo' AND clinica_id = ?`, [CLINICA_DEMONSTRACAO]));
 
     const migracoes = await antigo.todos(`SELECT id FROM migracoes ORDER BY id`);
-    assert.deepEqual(migracoes.map((m) => m.id), ['000_whatsapp_cloud_api', '001_organizacoes', '002_email_profissionais']);
+    assert.deepEqual(migracoes.map((m) => m.id), [
+      '000_whatsapp_cloud_api', '001_organizacoes', '002_email_profissionais', '003_papel_profissional',
+    ]);
     await antigo.um(`SELECT email FROM profissionais LIMIT 1`); // a coluna existe
+    // O papel novo é aceito
+    await antigo.executar(
+      `INSERT INTO organizacao_usuarios (id, organizacao_id, email, papel, convidado_por, created_at) VALUES ('v1', ?, 'p@x.com', 'profissional', 'Teste', '2026-01-01')`,
+      [org.id],
+    );
   });
 
   it('aceita clínica sem CNPJ e só uma clínica por organização', async () => {
@@ -256,5 +270,76 @@ describe(`Organizações, equipe e isolamento (${banco})`, () => {
     const depois = await a.get('/api/equipe').expect(200);
     assert.equal(depois.body.find((m: { email: string }) => m.email === 'eva.lima@exemplo.com').profissional_id, null);
     await a.post('/api/profissionais').send({ ...novo, email: 'eva.lima@exemplo.com' }).expect(201);
+  });
+
+  it('profissional só vê a própria agenda, edita o próprio cadastro e marca presença ou falta', async () => {
+    const { ids } = ambiente;
+    const EMAIL_DIEGO = 'diego.alves@exemplo.com';
+
+    // Papel profissional exige um profissional cadastrado com o e-mail
+    await a.post('/api/equipe').send({ email: 'ninguem@exemplo.com', papel: 'profissional' }).expect(400);
+    const convite = await a.post('/api/equipe').send({ email: EMAIL_DIEGO, papel: 'profissional' }).expect(201);
+    assert.equal(convite.body.papel, 'profissional');
+    const diego = conta(EMAIL_DIEGO, ambiente.organizacaoId);
+    const me = await conta(EMAIL_DIEGO).get('/api/auth/me').expect(200);
+    assert.equal(me.body.organizacoes[0].papel, 'profissional');
+
+    // Fora da lista liberada, tudo é 403
+    await diego.get('/api/clientes').expect(403);
+    await diego.get('/api/equipe').expect(403);
+    await diego.get('/api/relatorios').expect(403);
+    await diego.get('/api/logs-auditoria').expect(403);
+    await diego.get('/api/whatsapp/mensagens').expect(403);
+    await diego.get('/api/lista-espera').expect(403);
+    await diego.put(`/api/profissionais/${ids['prof-diego']}`).send({ nome: 'X' }).expect(403);
+    await diego.post('/api/agendamentos').send({}).expect(403);
+    await diego.put('/api/organizacao').send({ nome: 'Tomada' }).expect(403);
+    await diego.get('/api/organizacao').expect(200);
+
+    // Próprio cadastro: edita nome, CPF, registro e especialidade; e-mail, status e procedimentos não
+    const perfil = await diego.get('/api/meu-perfil').expect(200);
+    assert.equal(perfil.body.id, ids['prof-diego']);
+    const editado = await diego.put('/api/meu-perfil').send({ especialidade: 'Clínica Médica' }).expect(200);
+    assert.equal(editado.body.especialidade, 'Clínica Médica');
+    await diego.put('/api/meu-perfil').send({ email: 'outro@exemplo.com' }).expect(403);
+    await diego.put('/api/meu-perfil').send({ status: 'inativo' }).expect(403);
+    await diego.put('/api/meu-perfil').send({ procedimentos_vinculados: [] }).expect(403);
+    const semMudanca = await a.get('/api/profissionais?search=diego').expect(200);
+    assert.equal(semMudanca.body[0].email, EMAIL_DIEGO);
+    assert.equal(semMudanca.body[0].status, 'ativo');
+
+    // Agenda: só os próprios atendimentos, mesmo pedindo os de outro profissional
+    const proprio = await a.post('/api/agendamentos').send({
+      cliente_id: ids['cli-05'], profissional_id: ids['prof-diego'], local_id: ids['loc-centro-02'],
+      procedimento_id: ids['proc-retorno'], data_hora_inicio: `${proximaQuinta()}T15:30`,
+    }).expect(201);
+    const todos = (await a.get('/api/agendamentos').expect(200)).body as { id: string; profissional_id: string; status: string }[];
+    const deOutro = todos.find((x) => x.profissional_id === ids['prof-ana'] && x.status !== 'cancelado')!;
+    for (const filtro of ['', `?profissional_id=${ids['prof-ana']}`, '?profissional_id=todos']) {
+      const agenda = (await diego.get(`/api/agendamentos${filtro}`).expect(200)).body as { profissional_id: string }[];
+      assert.ok(agenda.length > 0 && agenda.every((x) => x.profissional_id === ids['prof-diego']), filtro);
+    }
+
+    // Presença ou falta nos próprios; nada além disso
+    await diego.patch(`/api/agendamentos/${proprio.body.id}/status`).send({ status: 'falta' }).expect(200);
+    await diego.patch(`/api/agendamentos/${proprio.body.id}/status`).send({ status: 'realizado' }).expect(200);
+    await diego.patch(`/api/agendamentos/${proprio.body.id}/status`).send({ status: 'cancelado' }).expect(403);
+    await diego.patch(`/api/agendamentos/${proprio.body.id}/status`).send({ status: 'agendado' }).expect(403);
+    await diego.patch(`/api/agendamentos/${deOutro.id}/status`).send({ status: 'realizado' }).expect(404);
+    await diego.post(`/api/agendamentos/${proprio.body.id}/extras`).send({ nome_procedimento: 'X', duracao_min: 5, valor: 1 }).expect(403);
+    const cancelado = todos.find((x) => x.profissional_id === ids['prof-diego'] && x.status === 'cancelado');
+    if (cancelado) await diego.patch(`/api/agendamentos/${cancelado.id}/status`).send({ status: 'falta' }).expect(400);
+
+    // Dono troca o papel: como membro, o acesso fica completo
+    const vinculo = (await a.get('/api/equipe').expect(200)).body.find((m: { email: string }) => m.email === EMAIL_DIEGO);
+    await diego.patch(`/api/equipe/${vinculo.id}/papel`).send({ papel: 'membro' }).expect(403);
+    await a.patch(`/api/equipe/${vinculo.id}/papel`).send({ papel: 'membro' }).expect(200);
+    await diego.get('/api/clientes').expect(200);
+    await a.patch(`/api/equipe/${vinculo.id}/papel`).send({ papel: 'profissional' }).expect(200);
+    await diego.get('/api/clientes').expect(403);
+
+    // A dona única não deixa de ser dona
+    const dona = (await a.get('/api/equipe').expect(200)).body.find((m: { email: string }) => m.email === EMAIL_DONO);
+    await a.patch(`/api/equipe/${dona.id}/papel`).send({ papel: 'membro' }).expect(400);
   });
 });

@@ -93,7 +93,8 @@ AgendaFlex/
 │       ├── agendamentos.ts      Disponibilidade, agendar, mudar status, procedimentos extras
 │       ├── listaEspera.ts       Lista de espera
 │       ├── organizacoes.ts      /auth/me, criar organização, dados da organização atual
-│       ├── equipe.ts            Convites e remoção de acesso
+│       ├── equipe.ts            Convites, papéis e remoção de acesso
+│       ├── perfil.ts            Cadastro do próprio profissional (/meu-perfil)
 │       ├── whatsapp.ts          Painel do WhatsApp: mensagens, lembrete, resposta manual/simulada
 │       ├── whatsappWebhook.ts   Webhook público da Meta (assinatura X-Hub-Signature-256)
 │       ├── relatorios.ts        Indicadores e log de auditoria
@@ -209,7 +210,9 @@ conta tem vínculo ativo (sem cabeçalho → 400; sem vínculo → 403 com `codi
 | POST | `/api/organizacoes` | Cria organização (nome único), clínica e vínculo de dono |
 | GET · PUT | `/api/organizacao` | **org** Dados da organização e da clínica; `PUT` só dono |
 | GET · POST | `/api/equipe` | **org** Lista a equipe / convida por e-mail (só dono) |
+| PATCH | `/api/equipe/:id/papel` | **org** Troca o papel (só dono; mantém ao menos um dono; profissional exige cadastro com o e-mail) |
 | DELETE | `/api/equipe/:id` | **org** Remove o acesso (só dono; mantém ao menos um dono) |
+| GET · PUT | `/api/meu-perfil` | **org** Cadastro do próprio profissional (sem e-mail, status e procedimentos) |
 | POST | `/api/auth/audit` | **org** Registra `LOGIN_GOOGLE` / `LOGOFF_GOOGLE` |
 | GET · POST | `/api/{locais,profissionais,clientes,procedimentos}` | Lista (com `search` e `status`, filtrados no banco) e cria |
 | PUT · DELETE | `/api/{cadastro}/:id` | Edita parcialmente / arquiva (exclusão lógica) |
@@ -275,6 +278,15 @@ erDiagram
   `profissional_id` e `profissional_nome` de cada membro; a tela Equipe oferece convidar os
   profissionais que ainda não têm acesso. O convite continua sendo ato do dono: cadastrar um
   profissional não dá acesso ao sistema.
+- **Papel profissional (acesso restrito).** `organizacao_usuarios.papel` aceita `dono`, `membro` e
+  `profissional`. `exigirOrganizacao` preenche `req.organizacao.profissionalId` (profissional não
+  arquivado com o e-mail da conta). Logo depois, `limitarProfissional` aplica uma **lista fechada**
+  de rotas para esse papel (`/auth/audit`, `GET /organizacao`, `GET·PUT /meu-perfil`,
+  `GET /agendamentos`, `PATCH /agendamentos/:id/status`); qualquer outra, inclusive rota nova, dá
+  403. As rotas liberadas ainda restringem os dados: a listagem força `profissional_id`, e a troca
+  de status só aceita `realizado`/`falta` em atendimentos do próprio profissional e não cancelados.
+  `PUT /meu-perfil` recusa e-mail, status e procedimentos. Sem cadastro ligado, as rotas respondem
+  404 (falha fechada: o acesso não é ampliado).
 - **WhatsApp.** O webhook da Meta não tem login nem organização: ele acha o agendamento pela mensagem
   citada ou pelo telefone, em todas as organizações, e usa o `clinica_id` do próprio agendamento. O
   número de WhatsApp é um só para todas as organizações (limitação conhecida, seção 9).
@@ -354,7 +366,7 @@ erDiagram
 - **Restrições no banco** (`CHECK`) duplicam as validações do Zod para estados e valores.
 - **Migrações**: `CREATE TABLE IF NOT EXISTS` em toda inicialização cria o formato atual; a tabela
   `migracoes` registra os ajustes já aplicados em bancos antigos (`000_whatsapp_cloud_api`,
-  `001_organizacoes`, `002_email_profissionais`). Índices de colunas criadas por migração ficam na
+  `001_organizacoes`, `002_email_profissionais`, `003_papel_profissional`). Índices de colunas criadas por migração ficam na
   migração (e em `sqlExtrasSupabase`), nunca em `sqlTabelas`, que roda antes dela. No SQLite, a 001 reconstrói `clinicas` pelo procedimento oficial (o SQLite não
   altera restrições de coluna); no PostgreSQL, usa `ALTER TABLE`.
 
@@ -429,7 +441,7 @@ grava a auditoria com o `clinica_id` do agendamento, então continua compatível
 
 | Padrão | Onde | Como aparece |
 | --- | --- | --- |
-| **Chain of Responsibility** | Middlewares Express | `express.json` → `exigirLogin` → rotas da conta → `exigirOrganizacao` → roteadores → 404 → `tratadorDeErros`. |
+| **Chain of Responsibility** | Middlewares Express | `express.json` → `exigirLogin` → rotas da conta → `exigirOrganizacao` → `limitarProfissional` → roteadores → 404 → `tratadorDeErros`. |
 | **Strategy** | `criarApi(banco, autenticacao)` | A estratégia de autenticação é trocável; os testes injetam um usuário fixo. |
 | **Unit of Work** | `banco.transacao(fn)` | Agrupa todas as escritas e a auditoria; `COMMIT` ou `ROLLBACK` juntos. |
 | **Template Method / CRUD genérico orientado a configuração** | `CADASTROS` + `registrar()` | O fluxo (listar, criar, editar, arquivar) é fixo; cada cadastro só informa tabela, colunas, esquema e sigla. |
@@ -454,7 +466,7 @@ grava a auditoria com o `clinica_id` do agendamento, então continua compatível
 | **Soft Delete** | `DELETE /api/{cadastro}/:id` | Marca `deleted_at`; consultas filtram `deleted_at IS NULL`. |
 | **Audit Log** | `auditoria.ts` | Toda escrita grava usuário, ação, entidade e detalhes, na mesma transação. |
 | **Isolamento por tenant** | `exigirOrganizacao` + filtro por `clinica_id` | Cada requisição só enxerga a clínica da organização escolhida; id alheio dá 404. |
-| **Controle de acesso por papel** | `exigirDono` | Convidar, remover e editar a organização só para o dono. |
+| **Controle de acesso por papel** | `exigirDono`, `limitarProfissional` | Convidar, trocar papel, remover e editar a organização só para o dono; o profissional só passa pela lista fechada de rotas. |
 | **Tokens sem estado (JWT/JWKS)** | `auth.ts` | O servidor valida a assinatura com as chaves públicas do Google; não guarda sessão. |
 | **Consultas parametrizadas** | todo o acesso a dados | Valores sempre por `?`; nomes de tabela vêm só da configuração interna. |
 | **Row Level Security (negar tudo)** | `sqlExtrasSupabase()` | A API REST pública do Supabase não enxerga nenhuma tabela. |

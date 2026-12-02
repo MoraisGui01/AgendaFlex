@@ -18,7 +18,8 @@ pelo **WhatsApp** (Cloud API da Meta, com modo simulado), **relatórios** e **au
 | Clientes | `/admin/clientes` | Dados de contato e consentimento da LGPD |
 | Procedimentos | `/admin/procedimentos` | Duração, valor e orientações ao cliente |
 | Dados da organização | `/admin/organizacao` | Nome (único), nome e CNPJ da clínica |
-| Equipe | `/admin/equipe` | Convites por e-mail e remoção de acesso |
+| Equipe | `/admin/equipe` | Convites por e-mail, papel (dono, membro, profissional) e remoção de acesso |
+| Minha agenda · Meu cadastro | `/minha-agenda`, `/meu-cadastro` | Telas do papel profissional |
 
 ### Organizações (multi-tenant)
 
@@ -35,8 +36,15 @@ pelo **WhatsApp** (Cloud API da Meta, com modo simulado), **relatórios** e **au
 - **Profissional e equipe:** o profissional tem um e-mail (opcional, único na clínica). Quando é o
   mesmo e-mail de um membro da Equipe, os dois são a mesma pessoa: a Equipe mostra o nome do
   profissional e lista os profissionais com e-mail que ainda não têm acesso, para o dono convidar.
-- **Papéis:** o dono convida, remove e edita os dados da organização; membros usam o sistema
-  normalmente. A organização precisa ter ao menos um dono.
+- **Papéis:**
+  - **dono**: tudo, mais convidar, trocar papéis, remover e editar os dados da organização;
+  - **membro**: usa o sistema todo (agenda, cadastros, relatórios, WhatsApp);
+  - **profissional**: acesso restrito. Vê só os próprios atendimentos (**Minha agenda**), registra
+    presença ou falta neles e edita o próprio cadastro (**Meu cadastro**: nome, CPF, registro e
+    especialidade; e-mail, status e procedimentos ficam com a clínica). Exige um profissional
+    cadastrado com o mesmo e-mail.
+
+  A organização precisa ter ao menos um dono.
 
 ### Regras da agenda
 

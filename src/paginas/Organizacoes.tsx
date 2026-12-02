@@ -40,7 +40,9 @@ export function EscolhaDeOrganizacao() {
                   >
                     <Building2 className="size-5 shrink-0 text-azul-700" />
                     <span className="flex-1 font-medium text-slate-900">{o.nome}</span>
-                    <Selo cor={o.papel === 'dono' ? 'azul' : 'cinza'}>{o.papel === 'dono' ? 'Dono' : 'Convidado'}</Selo>
+                    <Selo cor={o.papel === 'dono' ? 'azul' : o.papel === 'profissional' ? 'verde' : 'cinza'}>
+                      {o.papel === 'dono' ? 'Dono' : o.papel === 'profissional' ? 'Profissional' : 'Convidado'}
+                    </Selo>
                     <ChevronRight className="size-4 text-slate-400" />
                   </button>
                 </li>

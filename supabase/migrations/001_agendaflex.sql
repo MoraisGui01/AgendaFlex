@@ -22,11 +22,12 @@ CREATE TABLE IF NOT EXISTS organizacoes (
   created_at TEXT NOT NULL
 );
 
+
 CREATE TABLE IF NOT EXISTS organizacao_usuarios (
   id TEXT PRIMARY KEY,
   organizacao_id TEXT NOT NULL REFERENCES organizacoes(id),
   email TEXT NOT NULL,
-  papel TEXT NOT NULL CHECK (papel IN ('dono', 'membro')),
+  papel TEXT NOT NULL CHECK (papel IN ('dono', 'membro', 'profissional')),
   convidado_por TEXT NOT NULL,
   created_at TEXT NOT NULL,
   removido_em TEXT NULL,

@@ -5,6 +5,7 @@ import { ProvedorAutenticacao, useAutenticacao } from './auth/Autenticacao';
 import { Estrutura } from './layout/Estrutura';
 import { ProvedorNavegacao, useNavegacao } from './navegacao';
 import { AgendaPagina } from './paginas/Agenda';
+import { MeuCadastroPagina, MinhaAgendaPagina } from './paginas/AreaProfissional';
 import { AtendimentoPagina } from './paginas/Atendimento';
 import { EquipePagina } from './paginas/Equipe';
 import { ClientesPagina, LocaisPagina, ProcedimentosPagina, ProfissionaisPagina } from './paginas/cadastros';
@@ -27,6 +28,12 @@ const PAGINAS: Record<string, ComponentType> = {
   '/admin/organizacao': OrganizacaoPagina,
 };
 
+// Papel profissional: só a própria agenda e o próprio cadastro (o servidor também bloqueia o resto)
+const PAGINAS_PROFISSIONAL: Record<string, ComponentType> = {
+  '/minha-agenda': MinhaAgendaPagina,
+  '/meu-cadastro': MeuCadastroPagina,
+};
+
 function Conteudo() {
   const { usuario, verificando, organizacao } = useAutenticacao();
   const { caminho } = useNavegacao();
@@ -42,7 +49,10 @@ function Conteudo() {
   // Primeiro acesso cria a organização; com mais de uma, a pessoa escolhe em qual entrar
   if (!organizacao) return <EscolhaDeOrganizacao />;
 
-  const Pagina = PAGINAS[caminho] ?? InicioPagina;
+  const Pagina =
+    organizacao.papel === 'profissional'
+      ? (PAGINAS_PROFISSIONAL[caminho] ?? MinhaAgendaPagina)
+      : (PAGINAS[caminho] ?? InicioPagina);
   return (
     <Estrutura>
       {/* key: trocar de organização remonta a página e recarrega os dados */}

@@ -162,7 +162,21 @@ export interface Relatorio {
 
 // ---------------------------------------------------------------- Organizações (tenant)
 
-export type PapelOrganizacao = 'dono' | 'membro';
+/** dono e membro usam o sistema todo; profissional só a própria agenda e o próprio cadastro */
+export type PapelOrganizacao = 'dono' | 'membro' | 'profissional';
+
+export const ROTULO_PAPEL: Record<PapelOrganizacao, string> = { dono: 'Dono', membro: 'Membro', profissional: 'Profissional' };
+
+/** Cadastro do próprio profissional (GET /api/meu-perfil) */
+export interface PerfilProfissional {
+  id: string;
+  nome: string;
+  cpf: string;
+  registro_conselho: string;
+  especialidade: string;
+  email: string | null;
+  status: StatusCadastro;
+}
 
 /** Organização a que a conta pertence (de GET /api/auth/me) */
 export interface Organizacao {

@@ -23,6 +23,17 @@ import { useNavegacao } from '@/navegacao';
 import { Botao } from '@/ui/componentes';
 import { PainelWhatsapp } from './PainelWhatsapp';
 
+// Papel profissional: menu próprio, sem cadastros, relatórios nem WhatsApp
+const MENU_PROFISSIONAL = [
+  {
+    grupo: 'Meu trabalho',
+    itens: [
+      { caminho: '/minha-agenda', rotulo: 'Minha agenda', icone: CalendarDays },
+      { caminho: '/meu-cadastro', rotulo: 'Meu cadastro', icone: UserRound },
+    ],
+  },
+];
+
 const MENU = [
   {
     grupo: 'Operação',
@@ -57,11 +68,13 @@ export function Estrutura({ children }: { children: ReactNode }) {
   const [menuAberto, setMenuAberto] = useState(false);
   const [whatsappAberto, setWhatsappAberto] = useState(false);
 
-  const atual = MENU.flatMap((g) => g.itens).find((i) => i.caminho === caminho) ?? MENU[0].itens[0];
+  const profissional = organizacao?.papel === 'profissional';
+  const grupos = profissional ? MENU_PROFISSIONAL : MENU;
+  const atual = grupos.flatMap((g) => g.itens).find((i) => i.caminho === caminho) ?? grupos[0].itens[0];
 
   const menu = (
     <nav className="flex flex-1 flex-col gap-6 px-3 py-4">
-      {MENU.map((grupo) => (
+      {grupos.map((grupo) => (
         <div key={grupo.grupo}>
           <p className="px-3 pb-2 text-xs font-semibold uppercase tracking-wide text-azul-100/60">{grupo.grupo}</p>
           <ul className="space-y-1">
@@ -141,9 +154,11 @@ export function Estrutura({ children }: { children: ReactNode }) {
         </button>
         <h1 className="font-semibold text-slate-900">{atual.rotulo}</h1>
         <div className="ml-auto flex items-center gap-2">
-          <Botao variante="secundario" tamanho="p" onClick={() => setWhatsappAberto(true)}>
-            <MessageCircle className="size-4 text-emerald-600" /> WhatsApp
-          </Botao>
+          {!profissional && (
+            <Botao variante="secundario" tamanho="p" onClick={() => setWhatsappAberto(true)}>
+              <MessageCircle className="size-4 text-emerald-600" /> WhatsApp
+            </Botao>
+          )}
           <div className="hidden text-right text-xs sm:block">
             <p className="font-medium text-slate-800">{usuario?.displayName}</p>
             <p className="text-slate-500">{usuario?.email}</p>
@@ -157,7 +172,7 @@ export function Estrutura({ children }: { children: ReactNode }) {
 
       <main className="mx-auto max-w-7xl p-4 sm:p-6">{children}</main>
 
-      <PainelWhatsapp aberto={whatsappAberto} aoFechar={() => setWhatsappAberto(false)} />
+      {!profissional && <PainelWhatsapp aberto={whatsappAberto} aoFechar={() => setWhatsappAberto(false)} />}
     </div>
   );
 }

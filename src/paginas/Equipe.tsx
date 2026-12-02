@@ -5,8 +5,10 @@ import { useAutenticacao } from '@/auth/Autenticacao';
 import { api, mensagemDeErro } from '@/lib/api';
 import { formatarData } from '@/lib/formato';
 import { useDados } from '@/lib/useDados';
-import type { MembroEquipe, Profissional } from '@/tipos';
-import { Botao, Cartao, Carregando, Entrada, Erro, Selo, TituloCartao, Vazio } from '@/ui/componentes';
+import { type MembroEquipe, type PapelOrganizacao, type Profissional, ROTULO_PAPEL } from '@/tipos';
+import { Botao, Cartao, Carregando, Entrada, Erro, Selecao, Selo, TituloCartao, Vazio } from '@/ui/componentes';
+
+const COR_PAPEL = { dono: 'azul', membro: 'cinza', profissional: 'verde' } as const;
 
 /**
  * Quem pode entrar na organização. O dono convida por e-mail: quando a pessoa entrar com esse
@@ -22,13 +24,14 @@ export function EquipePagina() {
   // Profissionais com e-mail que ainda não estão na equipe
   const semAcesso = (profissionais ?? []).filter((p) => p.email && !dados?.some((m) => m.email === p.email));
   const [email, setEmail] = useState('');
+  const [papel, setPapel] = useState<'membro' | 'profissional'>('membro');
   const [convidando, setConvidando] = useState(false);
 
-  async function convidar(e: FormEvent | null, convidado = email) {
+  async function convidar(e: FormEvent | null, convidado = email, papelConvite = papel) {
     e?.preventDefault();
     setConvidando(true);
     try {
-      await api.post('/api/equipe', { email: convidado });
+      await api.post('/api/equipe', { email: convidado, papel: papelConvite });
       toast.success(`${convidado} foi convidado(a). Ao entrar com esse e-mail, a organização já aparece.`);
       if (convidado === email) setEmail('');
       recarregar();
@@ -37,6 +40,19 @@ export function EquipePagina() {
       toast.error(mensagemDeErro(falha));
     } finally {
       setConvidando(false);
+    }
+  }
+
+  async function mudarPapel(membro: MembroEquipe, novo: PapelOrganizacao) {
+    const proprio = membro.email === usuario?.email?.toLowerCase();
+    if (proprio && !window.confirm(`Mudar o seu próprio papel para ${ROTULO_PAPEL[novo]}? Você pode perder acesso a esta tela.`)) return;
+    try {
+      await api.patch(`/api/equipe/${membro.id}/papel`, { papel: novo });
+      toast.success(`${membro.email} agora é ${ROTULO_PAPEL[novo].toLowerCase()}.`);
+      if (proprio) await recarregarOrganizacoes();
+      else recarregar();
+    } catch (falha) {
+      toast.error(mensagemDeErro(falha));
     }
   }
 
@@ -73,9 +89,17 @@ export function EquipePagina() {
               className="pl-9"
             />
           </div>
+          <Selecao value={papel} onChange={(e) => setPapel(e.target.value as typeof papel)} className="w-44" aria-label="Papel">
+            <option value="membro">Membro (acesso completo)</option>
+            <option value="profissional">Profissional (só a própria agenda)</option>
+          </Selecao>
           <Botao type="submit" carregando={convidando}>
             <UserPlus className="size-4" /> Convidar
           </Botao>
+          <p className="w-full text-xs text-slate-500">
+            Profissional vê só os próprios atendimentos, registra presença ou falta e edita o próprio cadastro. O e-mail precisa
+            estar cadastrado em Profissionais.
+          </p>
         </form>
       )}
 
@@ -99,8 +123,22 @@ export function EquipePagina() {
                   {m.convidado_por !== 'Sistema' && ` · convidado(a) por ${m.convidado_por}`}
                 </p>
               </div>
-              {m.profissional_id && <Selo cor="verde">Profissional</Selo>}
-              <Selo cor={m.papel === 'dono' ? 'azul' : 'cinza'}>{m.papel === 'dono' ? 'Dono' : 'Membro'}</Selo>
+              {ehDono ? (
+                <Selecao
+                  value={m.papel}
+                  onChange={(e) => mudarPapel(m, e.target.value as PapelOrganizacao)}
+                  className="h-8 w-36"
+                  aria-label={`Papel de ${m.email}`}
+                >
+                  <option value="dono">Dono</option>
+                  <option value="membro">Membro</option>
+                  <option value="profissional" disabled={!m.profissional_id}>
+                    Profissional
+                  </option>
+                </Selecao>
+              ) : (
+                <Selo cor={COR_PAPEL[m.papel]}>{ROTULO_PAPEL[m.papel]}</Selo>
+              )}
               {ehDono && (
                 <Botao variante="fantasma" tamanho="p" onClick={() => remover(m)} title="Remover da equipe">
                   <Trash2 className="size-4" />
@@ -122,8 +160,8 @@ export function EquipePagina() {
                   <p className="text-xs text-slate-500">{p.email}</p>
                 </div>
                 {ehDono && (
-                  <Botao variante="secundario" tamanho="p" carregando={convidando} onClick={() => convidar(null, p.email!)}>
-                    <UserPlus className="size-4" /> Convidar
+                  <Botao variante="secundario" tamanho="p" carregando={convidando} onClick={() => convidar(null, p.email!, 'profissional')}>
+                    <UserPlus className="size-4" /> Convidar como profissional
                   </Botao>
                 )}
               </li>
