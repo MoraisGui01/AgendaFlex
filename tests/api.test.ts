@@ -64,6 +64,37 @@ describe(`API do AgendaFlex (${URL_TESTE ? 'Supabase/PostgreSQL' : 'SQLite'})`, 
     assert.ok(!lista.body.some((p: { id: string }) => p.id === criado.body.id));
   });
 
+  it('filtra e busca cadastros no banco', async () => {
+    const criado = await request(app).post('/api/clientes').send({ nome: 'ÁLVARO Ítalo Busca', whatsapp: '(62) 98888-1234', nascimento: '1980-05-05' }).expect(201);
+
+    // Maiúsculas acentuadas: a busca ignora caixa nos dois bancos
+    const porNome = await request(app).get('/api/clientes').query({ search: 'álvaro ítalo' }).expect(200);
+    assert.deepEqual(porNome.body.map((c: { id: string }) => c.id), [criado.body.id]);
+
+    // Outro campo de busca (WhatsApp)
+    const porTelefone = await request(app).get('/api/clientes').query({ search: '98888-1234' }).expect(200);
+    assert.deepEqual(porTelefone.body.map((c: { id: string }) => c.id), [criado.body.id]);
+
+    // % e _ são texto, não curinga
+    const curinga = await request(app).get('/api/clientes').query({ search: '%' }).expect(200);
+    assert.equal(curinga.body.length, 0);
+    const sublinhado = await request(app).get('/api/clientes').query({ search: '_' }).expect(200);
+    assert.equal(sublinhado.body.length, 0);
+
+    // Filtro de status combinado com a busca
+    await request(app).put(`/api/clientes/${criado.body.id}`).send({ status: 'inativo' }).expect(200);
+    const ativos = await request(app).get('/api/clientes').query({ search: 'álvaro', status: 'ativo' }).expect(200);
+    assert.equal(ativos.body.length, 0);
+    const inativos = await request(app).get('/api/clientes').query({ search: 'álvaro', status: 'inativo' }).expect(200);
+    assert.equal(inativos.body.length, 1);
+    assert.equal(inativos.body[0].lgpd_consentimento, true);
+
+    // Sem filtros: todos os não arquivados, mais novos primeiro
+    const todos = await request(app).get('/api/clientes').expect(200);
+    assert.equal(todos.body[0].id, criado.body.id);
+    assert.ok(todos.body.length > 1);
+  });
+
   it('valida os dados enviados', async () => {
     const resposta = await request(app).post('/api/clientes').send({ nome: 'A', whatsapp: '1', nascimento: '2026-02-30' }).expect(400);
     assert.ok(resposta.body.error);

@@ -52,6 +52,8 @@ async function abrirSqlite(arquivo: string): Promise<Banco> {
   const sqlite = new Database(arquivo);
   sqlite.pragma('journal_mode = WAL');
   sqlite.pragma('foreign_keys = ON');
+  // O lower() do SQLite só converte A–Z; este converte também letras acentuadas, como o PostgreSQL
+  sqlite.function('lower', { deterministic: true }, (texto: unknown) => (texto == null ? null : String(texto).toLowerCase()));
   const naFila = criarFila();
 
   const banco: Banco = {

@@ -188,7 +188,7 @@ Todas as rotas abaixo exigem `Authorization: Bearer <ID Token do Firebase>`, exc
 | GET | `/api/health` | Situação do servidor (pública) |
 | GET | `/api/auth/me` | Confirma que a conta tem acesso |
 | POST | `/api/auth/audit` | Registra `LOGIN_GOOGLE` / `LOGOFF_GOOGLE` |
-| GET · POST | `/api/{locais,profissionais,clientes,procedimentos}` | Lista (com `search` e `status`) e cria |
+| GET · POST | `/api/{locais,profissionais,clientes,procedimentos}` | Lista (com `search` e `status`, filtrados no banco) e cria |
 | PUT · DELETE | `/api/{cadastro}/:id` | Edita parcialmente / arquiva (exclusão lógica) |
 | GET | `/api/disponibilidade` | Horários livres para profissional + local + procedimento + data |
 | GET · POST | `/api/agendamentos` | Lista com filtros / cria agendamento |
@@ -286,6 +286,9 @@ erDiagram
 - **Exclusão lógica**: `deleted_at` + `status = 'inativo'`; nada é apagado.
 - **Multi-clínica preparada, instância única**: toda tabela tem `clinica_id`, mas o servidor usa a
   constante `CLINICA_ID` (uma clínica por instalação).
+- **Busca nos cadastros feita no banco**: `LOWER(campo) LIKE ?`, com `%` e `_` do usuário tratados
+  como texto. No SQLite, `lower()` é substituída pela versão do JavaScript para converter letras
+  acentuadas igual ao PostgreSQL. Índices `(clinica_id, created_at DESC)` atendem a listagem.
 - **Restrições no banco** (`CHECK`) duplicam as validações do Zod para estados e valores.
 - **Migração idempotente**: `CREATE TABLE IF NOT EXISTS` em toda inicialização.
 
@@ -410,7 +413,7 @@ já ocupado.
 | Arquivo | Tipo | O que cobre |
 | --- | --- | --- |
 | `tests/horarios.test.ts` | Unitário | Conversão de horas, sobreposição, expediente, intervalo e slots livres. |
-| `tests/api.test.ts` | Integração | CRUD de cadastro, validação, disponibilidade e choque de horário, expediente e vínculo profissional–procedimento, procedimento extra, cancelamento pelo WhatsApp, lista de espera, relatório e auditoria, conversão de parâmetros para o PostgreSQL. |
+| `tests/api.test.ts` | Integração | CRUD de cadastro, validação, disponibilidade e choque de horário, expediente e vínculo profissional–procedimento, procedimento extra, cancelamento pelo WhatsApp, lista de espera, busca e filtro de cadastros, relatório e auditoria, conversão de parâmetros para o PostgreSQL. |
 
 Os testes de API usam `abrirBancoMemoria()` (SQLite `:memory:`) e trocam o middleware de login por
 um que preenche `req.usuario`. Essa troca só é possível porque `criarApi` recebe a autenticação
@@ -450,12 +453,10 @@ docker rm -f pg-teste
 
 Observações encontradas durante a análise do código, úteis para a evolução do projeto:
 
-1. **Filtros de cadastro em memória**: `GET /api/{cadastro}` carrega todas as linhas e filtra no
-   JavaScript. Funciona para uma clínica, mas não escala para volumes grandes.
-2. **Fila por processo**: `criarFila()` serializa escritas só dentro de um processo; entre instâncias,
+1. **Fila por processo**: `criarFila()` serializa escritas só dentro de um processo; entre instâncias,
    a proteção vem do `pg_advisory_xact_lock` e das restrições `EXCLUDE` do Supabase. Com SQLite, use uma instância só.
-3. **`CLINICA_ID` fixo**: para atender várias clínicas, seria preciso uma tabela usuário → clínica,
+2. **`CLINICA_ID` fixo**: para atender várias clínicas, seria preciso uma tabela usuário → clínica,
    filtrar por ela nas rotas e tirar a constante.
-4. **Pooler do Supabase**: prefira o *Session pooler* (porta 5432). O *Transaction pooler* (porta 6543)
+3. **Pooler do Supabase**: prefira o *Session pooler* (porta 5432). O *Transaction pooler* (porta 6543)
    deve funcionar, porque a trava é por transação e o `pg` não usa comandos preparados com nome,
    mas não foi testado.

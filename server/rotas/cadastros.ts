@@ -109,16 +109,26 @@ function registrar(router: Router, banco: Banco, cadastro: Cadastro) {
   router.get(
     caminho,
     rota(async (req, res) => {
+      // Filtro e busca feitos no banco: só as linhas pedidas saem dele
       const busca = String(req.query.search ?? '').trim().toLowerCase();
       const status = String(req.query.status ?? 'todos');
-      const linhas = await banco.todos(
-        `SELECT * FROM ${tabela} WHERE clinica_id = ? AND deleted_at IS NULL ORDER BY created_at DESC`,
-        [CLINICA_ID],
-      );
-      const filtradas = linhas
-        .filter((l) => status === 'todos' || l.status === status)
-        .filter((l) => !busca || cadastro.camposBusca.some((campo) => String(l[campo] ?? '').toLowerCase().includes(busca)))
-        .map((l) => deLinha(cadastro, l));
+      let sql = `SELECT * FROM ${tabela} WHERE clinica_id = ? AND deleted_at IS NULL`;
+      const parametros: unknown[] = [CLINICA_ID];
+
+      if (status !== 'todos') {
+        sql += ' AND status = ?';
+        parametros.push(status);
+      }
+      if (busca) {
+        // % e _ digitados pelo usuário são procurados como texto, não como curinga
+        const padrao = `%${busca.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+        const condicoes = cadastro.camposBusca.map((campo) => `LOWER(COALESCE(${campo}, '')) LIKE ? ESCAPE '\\'`);
+        sql += ` AND (${condicoes.join(' OR ')})`;
+        parametros.push(...cadastro.camposBusca.map(() => padrao));
+      }
+      sql += ' ORDER BY created_at DESC';
+
+      const filtradas = (await banco.todos(sql, parametros)).map((l) => deLinha(cadastro, l));
       res.json(filtradas);
     }),
   );

@@ -133,6 +133,10 @@ CREATE INDEX IF NOT EXISTS idx_agendamentos_inicio ON agendamentos(data_hora_ini
 CREATE INDEX IF NOT EXISTS idx_agendamentos_prof ON agendamentos(profissional_id);
 CREATE INDEX IF NOT EXISTS idx_agendamentos_local ON agendamentos(local_id);
 CREATE INDEX IF NOT EXISTS idx_logs_created ON logs_auditoria(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_locais_clinica ON locais(clinica_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_profissionais_clinica ON profissionais(clinica_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_clientes_clinica ON clientes(clinica_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_procedimentos_clinica ON procedimentos(clinica_id, created_at DESC);
 
 -- ---------------------------------------------------------------- Proteções do Supabase
 
