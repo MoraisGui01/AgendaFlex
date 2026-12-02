@@ -8,8 +8,13 @@ import path from 'node:path';
 export const PORTA = 3000;
 export const PRODUCAO = process.env.NODE_ENV === 'production';
 
-// Sem DATABASE_URL o sistema usa SQLite local (agendaflex.db)
-export const DATABASE_URL = process.env.DATABASE_URL?.trim() || null;
+/**
+ * Banco de dados:
+ * - SUPABASE_DB_URL preenchida → Supabase (PostgreSQL). Use em produção.
+ * - vazia → SQLite local no arquivo agendaflex.db. Use no desenvolvimento.
+ * DATABASE_URL continua aceita no lugar de SUPABASE_DB_URL, para instalações antigas.
+ */
+export const SUPABASE_DB_URL = (process.env.SUPABASE_DB_URL || process.env.DATABASE_URL)?.trim() || null;
 
 // Contas Google liberadas. Lista vazia = qualquer conta Google autenticada entra.
 export const EMAILS_PERMITIDOS = new Set(

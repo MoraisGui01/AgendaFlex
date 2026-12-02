@@ -10,6 +10,8 @@
     "preview": "vite preview",
     "lint": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
+    "test:supabase": "tsx --test tests/api.test.ts",
+    "supabase:sql": "tsx scripts/gerar-migracao-supabase.ts",
     "clean": "rm -rf dist"
   },
   "dependencies": {

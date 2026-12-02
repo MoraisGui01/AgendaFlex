@@ -1,7 +1,9 @@
 import path from 'node:path';
 
 /**
- * Acesso ao banco com a mesma interface para SQLite (desenvolvimento) e PostgreSQL (produção).
+ * Acesso ao banco com a mesma interface para SQLite (desenvolvimento) e Supabase (produção).
+ * O Supabase é acessado pela conexão PostgreSQL direta (string de conexão do projeto),
+ * o que permite transações e travas, coisa que a API REST do Supabase não oferece.
  * As consultas usam "?" como parâmetro; no PostgreSQL eles viram $1, $2...
  */
 export interface Banco {
@@ -12,6 +14,8 @@ export interface Banco {
   script(sql: string): Promise<void>;
   /** Executa `fn` numa transação. Escritas concorrentes ficam em fila. */
   transacao<T>(fn: (tx: Banco) => Promise<T>): Promise<T>;
+  /** Fecha a conexão (usado nos testes e no desligamento do servidor). */
+  fechar(): Promise<void>;
 }
 
 export type Linha = Record<string, any>;
@@ -77,18 +81,24 @@ async function abrirSqlite(arquivo: string): Promise<Banco> {
         }
       });
     },
+    async fechar() {
+      sqlite.close();
+    },
   };
   return banco;
 }
 
 async function abrirPostgres(url: string): Promise<Banco> {
   const { default: pg } = await import('pg');
+  // O Supabase exige SSL; um PostgreSQL local (Docker, testes) normalmente não usa
   const local = /localhost|127\.0\.0\.1/.test(url) || /sslmode=disable/.test(url);
   const pool = new pg.Pool({
-    connectionString: url,
+    // O parâmetro sslmode da URL é tratado aqui, pela opção ssl
+    connectionString: url.replace(/([?&])sslmode=[^&]*&?/, '$1').replace(/[?&]$/, ''),
     ssl: local ? undefined : { rejectUnauthorized: false },
     max: 5,
   });
+  pool.on('error', (erro) => console.error('[AgendaFlex] Conexão com o Supabase perdida:', erro.message));
   const naFila = criarFila();
 
   type Cliente = { query: (sql: string, parametros?: unknown[]) => Promise<{ rows: any[] }> };
@@ -130,6 +140,9 @@ async function abrirPostgres(url: string): Promise<Banco> {
             conexao.release();
           }
         });
+      },
+      async fechar() {
+        if (!emTransacao) await pool.end();
       },
     };
     return banco;

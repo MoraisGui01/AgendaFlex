@@ -1,14 +1,22 @@
 import assert from 'node:assert/strict';
-import { before, describe, it } from 'node:test';
+import { after, before, describe, it } from 'node:test';
 import request from 'supertest';
 import { criarApi } from '../server/app.ts';
-import { abrirBancoMemoria, paraParametrosPostgres } from '../server/banco/conexao.ts';
-import { criarEsquema } from '../server/banco/esquema.ts';
+import { abrirBanco, abrirBancoMemoria, type Banco, paraParametrosPostgres } from '../server/banco/conexao.ts';
+import { criarEsquema, TABELAS } from '../server/banco/esquema.ts';
 import { popularSeVazio } from '../server/banco/semente.ts';
 
-// Testes da API com banco SQLite em memória e um usuário fixo no lugar do login Google
+/**
+ * Testes da API com um usuário fixo no lugar do login Google.
+ * - Padrão: SQLite em memória.
+ * - Com TEST_SUPABASE_DB_URL: roda os mesmos testes num PostgreSQL/Supabase.
+ *   ATENÇÃO: as tabelas do AgendaFlex nesse banco são APAGADAS antes dos testes. Use um banco descartável.
+ *   Ex.: TEST_SUPABASE_DB_URL=postgresql://postgres:senha@localhost:5432/postgres npm run test:supabase
+ */
+const URL_TESTE = process.env.TEST_SUPABASE_DB_URL?.trim();
 
 let app: ReturnType<typeof criarApi>;
+let banco: Banco;
 
 // Próxima quinta-feira (dia útil em que todos os locais abrem)
 function proximaQuinta(): string {
@@ -19,7 +27,10 @@ function proximaQuinta(): string {
 const DIA = proximaQuinta();
 
 before(async () => {
-  const banco = await abrirBancoMemoria();
+  banco = URL_TESTE ? await abrirBanco(URL_TESTE) : await abrirBancoMemoria();
+  if (URL_TESTE) {
+    await banco.script(`DROP TABLE IF EXISTS ${TABELAS.join(', ')} CASCADE`);
+  }
   await criarEsquema(banco);
   await popularSeVazio(banco);
   app = criarApi(banco, (req, _res, next) => {
@@ -28,7 +39,11 @@ before(async () => {
   });
 });
 
-describe('API do AgendaFlex', () => {
+after(async () => {
+  await banco.fechar();
+});
+
+describe(`API do AgendaFlex (${URL_TESTE ? 'Supabase/PostgreSQL' : 'SQLite'})`, () => {
   it('converte parâmetros para o PostgreSQL ignorando textos', () => {
     assert.equal(paraParametrosPostgres("SELECT * FROM t WHERE a = ? AND b = '?' AND c = ?"), "SELECT * FROM t WHERE a = $1 AND b = '?' AND c = $2");
   });
@@ -109,5 +124,25 @@ describe('API do AgendaFlex', () => {
     assert.ok(relatorio.body.resumo.total_agendamentos > 0);
     const logs = await request(app).get('/api/logs-auditoria').expect(200);
     assert.ok(logs.body.some((l: { acao: string }) => l.acao === 'CRIACAO_AGENDAMENTO'));
+  });
+
+  it('o banco recusa sobreposição gravada fora da API (só Supabase)', { skip: !URL_TESTE }, async () => {
+    const inserir = (id: string, local: string) =>
+      banco.executar(
+        `INSERT INTO agendamentos (id, clinica_id, cliente_id, profissional_id, local_id, procedimento_id,
+           data_hora_inicio, data_hora_fim, valor_total, duracao_total_min, created_at)
+         SELECT ?, id, 'cli-05', 'prof-diego', ?, 'proc-retorno', ?, ?, 0, 30, ? FROM clinicas LIMIT 1`,
+        [id, local, `${DIA}T06:00:00`, `${DIA}T06:30:00`, new Date().toISOString()],
+      );
+    await inserir('ag-teste-exclude-1', 'loc-centro-01');
+    await assert.rejects(inserir('ag-teste-exclude-2', 'loc-centro-02'), (erro: { code?: string }) => erro.code === '23P01');
+  });
+
+  it('fecha as tabelas para a API REST pública (só Supabase)', { skip: !URL_TESTE }, async () => {
+    const semRls = await banco.todos<{ relname: string }>(
+      `SELECT relname FROM pg_class WHERE relname IN (${TABELAS.map(() => '?').join(', ')}) AND NOT relrowsecurity`,
+      [...TABELAS],
+    );
+    assert.deepEqual(semRls, []);
   });
 });

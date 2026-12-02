@@ -4,13 +4,16 @@ import { criarApi } from './server/app.ts';
 import { abrirBanco } from './server/banco/conexao.ts';
 import { criarEsquema } from './server/banco/esquema.ts';
 import { popularSeVazio } from './server/banco/semente.ts';
-import { DATABASE_URL, EMAILS_PERMITIDOS, PORTA, PRODUCAO } from './server/config.ts';
+import { EMAILS_PERMITIDOS, PORTA, PRODUCAO, SUPABASE_DB_URL } from './server/config.ts';
 
 async function iniciar() {
-  const banco = await abrirBanco(DATABASE_URL);
+  const banco = await abrirBanco(SUPABASE_DB_URL);
   await criarEsquema(banco);
   await popularSeVazio(banco);
-  console.log(`[AgendaFlex] Banco: ${banco.tipo === 'postgres' ? 'PostgreSQL (DATABASE_URL)' : 'SQLite local (agendaflex.db)'}`);
+  console.log(`[AgendaFlex] Banco: ${banco.tipo === 'postgres' ? 'Supabase (SUPABASE_DB_URL)' : 'SQLite local (agendaflex.db)'}`);
+  if (PRODUCAO && banco.tipo === 'sqlite') {
+    console.warn('[AgendaFlex] Produção sem SUPABASE_DB_URL: os dados do SQLite somem quando o contêiner reinicia.');
+  }
   if (EMAILS_PERMITIDOS.size === 0) {
     console.warn('[AgendaFlex] ALLOWED_EMAILS vazio: qualquer conta Google autenticada terá acesso.');
   }
@@ -29,9 +32,18 @@ async function iniciar() {
     app.use(vite.middlewares);
   }
 
-  app.listen(PORTA, '0.0.0.0', () => {
+  const servidor = app.listen(PORTA, '0.0.0.0', () => {
     console.log(`[AgendaFlex] Servidor em http://localhost:${PORTA}`);
   });
+
+  // Cloud Run envia SIGTERM antes de desligar: termina as requisições e fecha o banco
+  const desligar = () => {
+    servidor.close(() => {
+      banco.fechar().finally(() => process.exit(0));
+    });
+  };
+  process.once('SIGTERM', desligar);
+  process.once('SIGINT', desligar);
 }
 
 iniciar().catch((erro) => {

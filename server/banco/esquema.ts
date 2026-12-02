@@ -1,17 +1,34 @@
 import type { Banco } from './conexao.ts';
 
 /**
- * Cria as tabelas se ainda não existirem.
+ * Esquema do banco, o mesmo para SQLite e Supabase.
+ * As tabelas são criadas na inicialização se ainda não existirem (migração idempotente).
  * Os nomes e colunas são os mesmos das versões anteriores, então um banco já populado continua funcionando.
  * Datas ficam como texto ISO ("2026-11-26T14:30:00") nos dois bancos.
+ *
+ * O arquivo supabase/migrations/001_agendaflex.sql é gerado a partir daqui (npm run supabase:sql).
  */
-export async function criarEsquema(banco: Banco): Promise<void> {
-  const decimal = banco.tipo === 'postgres' ? 'DOUBLE PRECISION' : 'REAL';
+
+export const TABELAS = [
+  'clinicas',
+  'locais',
+  'profissionais',
+  'clientes',
+  'procedimentos',
+  'agendamentos',
+  'atendimento_procedimentos_extras',
+  'lista_espera',
+  'logs_auditoria',
+  'whatsapp_mensagens',
+] as const;
+
+/** CREATE TABLE de todas as tabelas, no dialeto do banco informado. */
+export function sqlTabelas(tipo: Banco['tipo']): string {
+  const decimal = tipo === 'postgres' ? 'DOUBLE PRECISION' : 'REAL';
   const status = `status TEXT NOT NULL DEFAULT 'ativo' CHECK (status IN ('ativo', 'inativo'))`;
   const estadosWhatsapp = `('Aguardando Confirmação', 'Confirmado', 'Cancelado')`;
 
-  await banco.script(`
-    CREATE TABLE IF NOT EXISTS clinicas (
+  return `    CREATE TABLE IF NOT EXISTS clinicas (
       id TEXT PRIMARY KEY,
       nome TEXT NOT NULL,
       cnpj TEXT NOT NULL UNIQUE,
@@ -136,5 +153,62 @@ export async function criarEsquema(banco: Banco): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_agendamentos_prof ON agendamentos(profissional_id);
     CREATE INDEX IF NOT EXISTS idx_agendamentos_local ON agendamentos(local_id);
     CREATE INDEX IF NOT EXISTS idx_logs_created ON logs_auditoria(created_at DESC);
-  `);
+  `;
+}
+
+/**
+ * Proteções que só existem no Supabase (PostgreSQL). Todas podem rodar de novo sem erro.
+ *
+ * 1. Restrições EXCLUDE: o próprio banco recusa dois agendamentos ativos sobrepostos para o
+ *    mesmo profissional ou a mesma sala, mesmo que a gravação venha de fora do servidor
+ *    (ex.: a Edge Function do WhatsApp). O servidor transforma a recusa em HTTP 409.
+ * 2. Row Level Security sem políticas: o Supabase publica as tabelas do schema "public" na
+ *    API REST (chave anon). Como o login do AgendaFlex é pelo Firebase, ninguém deve ler os
+ *    dados por esse caminho. Com RLS ligada e nenhuma política, os papéis anon e authenticated
+ *    não veem nada; o servidor (usuário postgres, dono das tabelas) e a service_role continuam
+ *    com acesso total.
+ */
+export function sqlExtrasSupabase(): string {
+  const tabelas = TABELAS.map((t) => `'${t}'`).join(', ');
+  return `
+    CREATE SCHEMA IF NOT EXISTS extensions;
+    CREATE EXTENSION IF NOT EXISTS btree_gist WITH SCHEMA extensions;
+
+    -- As datas são texto ISO; a função converte para intervalo de tempo.
+    -- IMMUTABLE é seguro porque o formato ISO não depende de configuração de data.
+    CREATE OR REPLACE FUNCTION agendaflex_faixa(inicio TEXT, fim TEXT) RETURNS tsrange
+      LANGUAGE sql IMMUTABLE STRICT
+      SET search_path = ''
+      AS $$ SELECT pg_catalog.tsrange(inicio::timestamp, fim::timestamp) $$;
+
+    DO $$
+    BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'agendamentos_sem_choque_profissional') THEN
+        ALTER TABLE agendamentos ADD CONSTRAINT agendamentos_sem_choque_profissional
+          EXCLUDE USING gist (profissional_id WITH =, agendaflex_faixa(data_hora_inicio, data_hora_fim) WITH &&)
+          WHERE (status <> 'cancelado' AND deleted_at IS NULL);
+      END IF;
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'agendamentos_sem_choque_local') THEN
+        ALTER TABLE agendamentos ADD CONSTRAINT agendamentos_sem_choque_local
+          EXCLUDE USING gist (local_id WITH =, agendaflex_faixa(data_hora_inicio, data_hora_fim) WITH &&)
+          WHERE (status <> 'cancelado' AND deleted_at IS NULL);
+      END IF;
+    END $$;
+
+    DO $$
+    DECLARE
+      tabela TEXT;
+    BEGIN
+      FOREACH tabela IN ARRAY ARRAY[${tabelas}] LOOP
+        EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', tabela);
+      END LOOP;
+    END $$;
+  `;
+}
+
+export async function criarEsquema(banco: Banco): Promise<void> {
+  await banco.script(sqlTabelas(banco.tipo));
+  if (banco.tipo === 'postgres') {
+    await banco.script(sqlExtrasSupabase());
+  }
 }

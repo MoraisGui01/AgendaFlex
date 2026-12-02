@@ -35,6 +35,10 @@ export function tratadorDeErros(erro: any, _req: Request, res: Response, _next: 
   if (erro instanceof ErroHttp) {
     return res.status(erro.status).json({ error: erro.message });
   }
+  // Supabase: a restrição EXCLUDE recusou um agendamento sobreposto (gravado ao mesmo tempo por outro caminho)
+  if (erro?.code === '23P01') {
+    return res.status(409).json({ error: 'Horário indisponível. Ele acabou de ser ocupado por outro agendamento.' });
+  }
   if (erro?.type === 'entity.parse.failed') {
     return res.status(400).json({ error: 'JSON inválido no corpo da requisição.' });
   }

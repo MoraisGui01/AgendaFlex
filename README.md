@@ -41,7 +41,7 @@ pelo **WhatsApp** (simulada), **relatórios** e **auditoria** em conformidade co
 
 - **Front-end:** React 19, TypeScript, Vite, Tailwind CSS 4, Recharts, Lucide e Sonner
 - **Back-end:** Node.js, Express, Zod e jose (validação dos tokens do Firebase)
-- **Banco:** PostgreSQL em produção (`pg`) e SQLite no desenvolvimento (`better-sqlite3`)
+- **Banco:** Supabase em produção (conexão PostgreSQL com `pg`) e SQLite no desenvolvimento (`better-sqlite3`)
 - **Testes:** `node:test` + Supertest
 
 ## Estrutura
@@ -64,8 +64,11 @@ src/
   ui/                     componentes visuais
   auth/  lib/             login, chamadas à API e formatação
 tests/                    testes das regras de horário e da API
-supabase/                 modelo do banco com RLS e webhook do WhatsApp para produção
+scripts/                  gerador da migração do Supabase
+supabase/                 migração gerada (RLS + restrições) e webhook do WhatsApp
 ```
+
+Arquitetura, padrões de projeto e convenções: veja [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 
 ## Como rodar
 
@@ -77,16 +80,34 @@ cp .env.example .env      # no PowerShell: Copy-Item .env.example .env
 npm run dev               # http://localhost:3000
 ```
 
-Sem `DATABASE_URL`, o servidor cria o arquivo `agendaflex.db` (SQLite) com dados de demonstração.
+Sem `SUPABASE_DB_URL`, o servidor cria o arquivo `agendaflex.db` (SQLite) com dados de demonstração.
 O login usa o projeto Firebase definido em `firebase-applet-config.json`. Para usar outro domínio,
 adicione-o em **Firebase Console → Authentication → Settings → Authorized domains**.
 
 | Variável | Uso |
 | --- | --- |
-| `DATABASE_URL` | PostgreSQL (ex.: Neon). Obrigatória em produção, pois o disco do Cloud Run é apagado a cada reinício. |
+| `SUPABASE_DB_URL` | String de conexão do Supabase. Vazia = SQLite local. Obrigatória em produção, pois o disco do Cloud Run é apagado a cada reinício. (`DATABASE_URL` também é aceita.) |
 | `ALLOWED_EMAILS` | E-mails Google liberados, separados por vírgula. Vazio libera qualquer conta. |
 
 No Google AI Studio, configure as duas variáveis no painel **Secrets**.
+
+### Usando o Supabase
+
+1. Crie um projeto em [supabase.com](https://supabase.com).
+2. Em **Project Settings → Database → Connection string**, copie a string do **Session pooler**
+   e troque `[YOUR-PASSWORD]` pela senha do banco.
+3. Coloque essa string em `SUPABASE_DB_URL` (no `.env` ou nos Secrets).
+4. Inicie o servidor. Na primeira vez ele cria as tabelas, as proteções e os dados de demonstração.
+
+As tabelas ficam com Row Level Security ligada e sem políticas: a API REST pública do Supabase
+(chave `anon`) não enxerga nenhum dado. Só o servidor (usuário `postgres`) e a Edge Function do
+WhatsApp (`service_role`) acessam o banco.
+
+Se preferir criar o banco antes, rode `npm run supabase:sql` e aplique
+`supabase/migrations/001_agendaflex.sql` pelo SQL Editor ou com `supabase db push`.
+
+Para receber respostas reais do WhatsApp, publique a função `supabase/functions/whatsapp-webhook`
+(`supabase functions deploy whatsapp-webhook`) e defina o segredo `WHATSAPP_WEBHOOK_SECRET`.
 
 ## Scripts
 
@@ -96,6 +117,8 @@ No Google AI Studio, configure as duas variáveis no painel **Secrets**.
 | `npm run build` | Gera o front-end em `dist/` |
 | `npm start` | Servidor (com `NODE_ENV=production`, serve o `dist/`) |
 | `npm test` | Testes das regras de horário e da API |
+| `npm run test:supabase` | Testes da API num PostgreSQL/Supabase descartável (`TEST_SUPABASE_DB_URL`; as tabelas são apagadas) |
+| `npm run supabase:sql` | Gera `supabase/migrations/001_agendaflex.sql` a partir do esquema do servidor |
 | `npm run lint` | Verificação de tipos (TypeScript) |
 
 ## Autor

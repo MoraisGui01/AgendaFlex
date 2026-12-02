@@ -1,180 +1,170 @@
--- AgendaFlex: modelo do banco para Supabase (PostgreSQL)
--- Mesmas tabelas usadas pelo servidor, com tipos nativos, isolamento por clínica (RLS),
--- restrições de integridade e proteção contra agendamentos sobrepostos no próprio banco.
+-- AgendaFlex: esquema do banco no Supabase (PostgreSQL)
+-- ARQUIVO GERADO por "npm run supabase:sql" a partir de server/banco/esquema.ts. Não edite à mão.
+--
+-- É o mesmo esquema que o servidor cria ao iniciar com SUPABASE_DB_URL, mais:
+--   * restrições EXCLUDE que impedem horários sobrepostos no próprio banco;
+--   * Row Level Security ligada e sem políticas, fechando as tabelas para a API REST pública
+--     (chave anon). O servidor e a Edge Function usam papéis com acesso total.
 
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
-CREATE EXTENSION IF NOT EXISTS btree_gist;
+-- ---------------------------------------------------------------- Tabelas
 
-CREATE TABLE clinicas (
-  id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  nome        TEXT NOT NULL,
-  cnpj        TEXT NOT NULL UNIQUE,
-  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+CREATE TABLE IF NOT EXISTS clinicas (
+  id TEXT PRIMARY KEY,
+  nome TEXT NOT NULL,
+  cnpj TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL
 );
 
--- Usuários do sistema e o papel de cada um na clínica
-CREATE TABLE clinica_usuarios (
-  id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  clinica_id  UUID NOT NULL REFERENCES clinicas(id) ON DELETE CASCADE,
-  user_id     UUID NOT NULL,
-  papel       TEXT NOT NULL CHECK (papel IN ('admin', 'recepcao', 'profissional')),
-  UNIQUE (clinica_id, user_id)
+CREATE TABLE IF NOT EXISTS locais (
+  id TEXT PRIMARY KEY,
+  clinica_id TEXT NOT NULL REFERENCES clinicas(id),
+  nome TEXT NOT NULL,
+  endereco TEXT NOT NULL,
+  horario_func TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'ativo' CHECK (status IN ('ativo', 'inativo')),
+  created_at TEXT NOT NULL,
+  deleted_at TEXT NULL
 );
 
-CREATE TABLE locais (
-  id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  clinica_id    UUID NOT NULL REFERENCES clinicas(id),
-  nome          TEXT NOT NULL,
-  endereco      TEXT NOT NULL,
-  horario_func  JSONB NOT NULL,
-  status        TEXT NOT NULL DEFAULT 'ativo' CHECK (status IN ('ativo', 'inativo')),
-  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-  deleted_at    TIMESTAMPTZ
+CREATE TABLE IF NOT EXISTS profissionais (
+  id TEXT PRIMARY KEY,
+  clinica_id TEXT NOT NULL REFERENCES clinicas(id),
+  nome TEXT NOT NULL,
+  cpf TEXT NOT NULL,
+  registro_conselho TEXT NOT NULL DEFAULT '',
+  especialidade TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'ativo' CHECK (status IN ('ativo', 'inativo')),
+  procedimentos_vinculados TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  deleted_at TEXT NULL
 );
 
-CREATE TABLE procedimentos (
-  id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  clinica_id   UUID NOT NULL REFERENCES clinicas(id),
-  nome         TEXT NOT NULL,
-  duracao_min  INTEGER NOT NULL CHECK (duracao_min > 0),
-  valor        NUMERIC(10, 2) NOT NULL CHECK (valor >= 0),
-  orientacoes  TEXT NOT NULL DEFAULT '',
-  status       TEXT NOT NULL DEFAULT 'ativo' CHECK (status IN ('ativo', 'inativo')),
-  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
-  deleted_at   TIMESTAMPTZ
+CREATE TABLE IF NOT EXISTS clientes (
+  id TEXT PRIMARY KEY,
+  clinica_id TEXT NOT NULL REFERENCES clinicas(id),
+  nome TEXT NOT NULL,
+  whatsapp TEXT NOT NULL,
+  nascimento TEXT NOT NULL,
+  lgpd_consentimento INTEGER NOT NULL DEFAULT 1 CHECK (lgpd_consentimento IN (0, 1)),
+  lgpd_consentimento_em TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'ativo' CHECK (status IN ('ativo', 'inativo')),
+  created_at TEXT NOT NULL,
+  deleted_at TEXT NULL
 );
 
-CREATE TABLE profissionais (
-  id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  clinica_id         UUID NOT NULL REFERENCES clinicas(id),
-  nome               TEXT NOT NULL,
-  cpf                TEXT NOT NULL,
-  registro_conselho  TEXT NOT NULL DEFAULT '',
-  especialidade      TEXT NOT NULL,
-  status             TEXT NOT NULL DEFAULT 'ativo' CHECK (status IN ('ativo', 'inativo')),
-  created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
-  deleted_at         TIMESTAMPTZ,
-  UNIQUE (clinica_id, cpf)
+CREATE TABLE IF NOT EXISTS procedimentos (
+  id TEXT PRIMARY KEY,
+  clinica_id TEXT NOT NULL REFERENCES clinicas(id),
+  nome TEXT NOT NULL,
+  duracao_min INTEGER NOT NULL CHECK (duracao_min > 0),
+  valor DOUBLE PRECISION NOT NULL CHECK (valor >= 0),
+  orientacoes TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'ativo' CHECK (status IN ('ativo', 'inativo')),
+  created_at TEXT NOT NULL,
+  deleted_at TEXT NULL
 );
 
--- Procedimentos que cada profissional realiza (no servidor fica como lista JSON)
-CREATE TABLE profissional_procedimentos (
-  profissional_id  UUID NOT NULL REFERENCES profissionais(id) ON DELETE CASCADE,
-  procedimento_id  UUID NOT NULL REFERENCES procedimentos(id) ON DELETE CASCADE,
-  PRIMARY KEY (profissional_id, procedimento_id)
+CREATE TABLE IF NOT EXISTS agendamentos (
+  id TEXT PRIMARY KEY,
+  clinica_id TEXT NOT NULL REFERENCES clinicas(id),
+  cliente_id TEXT NOT NULL REFERENCES clientes(id),
+  profissional_id TEXT NOT NULL REFERENCES profissionais(id),
+  local_id TEXT NOT NULL REFERENCES locais(id),
+  procedimento_id TEXT NOT NULL REFERENCES procedimentos(id),
+  data_hora_inicio TEXT NOT NULL,
+  data_hora_fim TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'agendado' CHECK (status IN ('agendado', 'realizado', 'falta', 'cancelado')),
+  whatsapp_status TEXT NOT NULL DEFAULT 'Aguardando Confirmação' CHECK (whatsapp_status IN ('Aguardando Confirmação', 'Confirmado', 'Cancelado')),
+  origem TEXT NOT NULL DEFAULT 'recepcao' CHECK (origem IN ('recepcao', 'whatsapp', 'portal', 'lista_espera')),
+  valor_total DOUBLE PRECISION NOT NULL DEFAULT 0,
+  duracao_total_min INTEGER NOT NULL DEFAULT 30,
+  observacoes TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  deleted_at TEXT NULL,
+  CHECK (data_hora_fim > data_hora_inicio)
 );
 
-CREATE TABLE clientes (
-  id                     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  clinica_id             UUID NOT NULL REFERENCES clinicas(id),
-  nome                   TEXT NOT NULL,
-  whatsapp               TEXT NOT NULL,
-  nascimento             DATE NOT NULL,
-  lgpd_consentimento     BOOLEAN NOT NULL,
-  lgpd_consentimento_em  TIMESTAMPTZ NOT NULL DEFAULT now(),
-  status                 TEXT NOT NULL DEFAULT 'ativo' CHECK (status IN ('ativo', 'inativo')),
-  created_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
-  deleted_at             TIMESTAMPTZ
+CREATE TABLE IF NOT EXISTS atendimento_procedimentos_extras (
+  id TEXT PRIMARY KEY,
+  agendamento_id TEXT NOT NULL REFERENCES agendamentos(id) ON DELETE CASCADE,
+  procedimento_id TEXT NULL REFERENCES procedimentos(id),
+  nome_procedimento TEXT NOT NULL,
+  duracao_min INTEGER NOT NULL CHECK (duracao_min > 0),
+  valor DOUBLE PRECISION NOT NULL CHECK (valor >= 0),
+  adicionado_por TEXT NOT NULL,
+  created_at TEXT NOT NULL
 );
 
-CREATE TABLE agendamentos (
-  id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  clinica_id         UUID NOT NULL REFERENCES clinicas(id),
-  cliente_id         UUID NOT NULL REFERENCES clientes(id),
-  profissional_id    UUID NOT NULL REFERENCES profissionais(id),
-  local_id           UUID NOT NULL REFERENCES locais(id),
-  procedimento_id    UUID NOT NULL REFERENCES procedimentos(id),
-  data_hora_inicio   TIMESTAMP NOT NULL,
-  data_hora_fim      TIMESTAMP NOT NULL,
-  status             TEXT NOT NULL DEFAULT 'agendado' CHECK (status IN ('agendado', 'realizado', 'falta', 'cancelado')),
-  whatsapp_status    TEXT NOT NULL DEFAULT 'Aguardando Confirmação'
-                     CHECK (whatsapp_status IN ('Aguardando Confirmação', 'Confirmado', 'Cancelado')),
-  origem             TEXT NOT NULL DEFAULT 'recepcao' CHECK (origem IN ('recepcao', 'whatsapp', 'portal', 'lista_espera')),
-  valor_total        NUMERIC(10, 2) NOT NULL DEFAULT 0,
-  duracao_total_min  INTEGER NOT NULL,
-  observacoes        TEXT NOT NULL DEFAULT '',
-  created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
-  deleted_at         TIMESTAMPTZ,
-  CHECK (data_hora_fim > data_hora_inicio),
-
-  -- O próprio banco recusa dois agendamentos ativos sobrepostos para o mesmo profissional ou a mesma sala
-  EXCLUDE USING gist (profissional_id WITH =, tsrange(data_hora_inicio, data_hora_fim) WITH &&)
-    WHERE (status <> 'cancelado' AND deleted_at IS NULL),
-  EXCLUDE USING gist (local_id WITH =, tsrange(data_hora_inicio, data_hora_fim) WITH &&)
-    WHERE (status <> 'cancelado' AND deleted_at IS NULL)
+CREATE TABLE IF NOT EXISTS lista_espera (
+  id TEXT PRIMARY KEY,
+  clinica_id TEXT NOT NULL REFERENCES clinicas(id),
+  cliente_id TEXT NOT NULL REFERENCES clientes(id),
+  profissional_id TEXT NOT NULL REFERENCES profissionais(id),
+  procedimento_id TEXT NOT NULL REFERENCES procedimentos(id),
+  local_id TEXT NOT NULL REFERENCES locais(id),
+  data_desejada TEXT NOT NULL,
+  observacoes TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'aguardando' CHECK (status IN ('aguardando', 'atendido', 'cancelado')),
+  created_at TEXT NOT NULL
 );
 
-CREATE TABLE atendimento_procedimentos_extras (
-  id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  agendamento_id     UUID NOT NULL REFERENCES agendamentos(id) ON DELETE CASCADE,
-  procedimento_id    UUID REFERENCES procedimentos(id),
-  nome_procedimento  TEXT NOT NULL,
-  duracao_min        INTEGER NOT NULL CHECK (duracao_min > 0),
-  valor              NUMERIC(10, 2) NOT NULL CHECK (valor >= 0),
-  adicionado_por     TEXT NOT NULL,
-  created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+CREATE TABLE IF NOT EXISTS logs_auditoria (
+  id TEXT PRIMARY KEY,
+  clinica_id TEXT NOT NULL REFERENCES clinicas(id),
+  usuario TEXT NOT NULL,
+  acao TEXT NOT NULL,
+  entidade TEXT NOT NULL,
+  entidade_id TEXT NOT NULL,
+  detalhes TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
 );
 
-CREATE TABLE lista_espera (
-  id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  clinica_id       UUID NOT NULL REFERENCES clinicas(id),
-  cliente_id       UUID NOT NULL REFERENCES clientes(id),
-  profissional_id  UUID NOT NULL REFERENCES profissionais(id),
-  procedimento_id  UUID NOT NULL REFERENCES procedimentos(id),
-  local_id         UUID NOT NULL REFERENCES locais(id),
-  data_desejada    DATE NOT NULL,
-  observacoes      TEXT NOT NULL DEFAULT '',
-  status           TEXT NOT NULL DEFAULT 'aguardando' CHECK (status IN ('aguardando', 'atendido', 'cancelado')),
-  created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+CREATE TABLE IF NOT EXISTS whatsapp_mensagens (
+  id TEXT PRIMARY KEY,
+  agendamento_id TEXT NOT NULL REFERENCES agendamentos(id) ON DELETE CASCADE,
+  telefone TEXT NOT NULL,
+  estado TEXT NOT NULL CHECK (estado IN ('Aguardando Confirmação', 'Confirmado', 'Cancelado')),
+  conteudo TEXT NOT NULL,
+  direcao TEXT NOT NULL CHECK (direcao IN ('enviada', 'recebida')),
+  created_at TEXT NOT NULL
 );
 
-CREATE TABLE whatsapp_mensagens (
-  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  agendamento_id  UUID NOT NULL REFERENCES agendamentos(id) ON DELETE CASCADE,
-  telefone        TEXT NOT NULL,
-  estado          TEXT NOT NULL CHECK (estado IN ('Aguardando Confirmação', 'Confirmado', 'Cancelado')),
-  conteudo        TEXT NOT NULL,
-  direcao         TEXT NOT NULL CHECK (direcao IN ('enviada', 'recebida')),
-  created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
+CREATE INDEX IF NOT EXISTS idx_agendamentos_inicio ON agendamentos(data_hora_inicio);
+CREATE INDEX IF NOT EXISTS idx_agendamentos_prof ON agendamentos(profissional_id);
+CREATE INDEX IF NOT EXISTS idx_agendamentos_local ON agendamentos(local_id);
+CREATE INDEX IF NOT EXISTS idx_logs_created ON logs_auditoria(created_at DESC);
 
--- Log de auditoria: só recebe inserções (ninguém altera ou apaga)
-CREATE TABLE logs_auditoria (
-  id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  clinica_id   UUID NOT NULL REFERENCES clinicas(id),
-  usuario      TEXT NOT NULL,
-  acao         TEXT NOT NULL,
-  entidade     TEXT NOT NULL,
-  entidade_id  TEXT NOT NULL,
-  detalhes     JSONB NOT NULL DEFAULT '{}',
-  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
-);
+-- ---------------------------------------------------------------- Proteções do Supabase
 
-CREATE INDEX ON agendamentos (data_hora_inicio);
-CREATE INDEX ON logs_auditoria (created_at DESC);
+CREATE SCHEMA IF NOT EXISTS extensions;
+CREATE EXTENSION IF NOT EXISTS btree_gist WITH SCHEMA extensions;
 
--- ---------------------------------------------------------------- Row Level Security
--- Cada usuário só enxerga os dados da(s) clínica(s) a que pertence.
+-- As datas são texto ISO; a função converte para intervalo de tempo.
+-- IMMUTABLE é seguro porque o formato ISO não depende de configuração de data.
+CREATE OR REPLACE FUNCTION agendaflex_faixa(inicio TEXT, fim TEXT) RETURNS tsrange
+  LANGUAGE sql IMMUTABLE STRICT
+  SET search_path = ''
+  AS $$ SELECT pg_catalog.tsrange(inicio::timestamp, fim::timestamp) $$;
 
-CREATE FUNCTION minhas_clinicas() RETURNS SETOF UUID
-LANGUAGE sql STABLE SECURITY DEFINER AS $$
-  SELECT clinica_id FROM clinica_usuarios WHERE user_id = auth.uid()
-$$;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'agendamentos_sem_choque_profissional') THEN
+    ALTER TABLE agendamentos ADD CONSTRAINT agendamentos_sem_choque_profissional
+      EXCLUDE USING gist (profissional_id WITH =, agendaflex_faixa(data_hora_inicio, data_hora_fim) WITH &&)
+      WHERE (status <> 'cancelado' AND deleted_at IS NULL);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'agendamentos_sem_choque_local') THEN
+    ALTER TABLE agendamentos ADD CONSTRAINT agendamentos_sem_choque_local
+      EXCLUDE USING gist (local_id WITH =, agendaflex_faixa(data_hora_inicio, data_hora_fim) WITH &&)
+      WHERE (status <> 'cancelado' AND deleted_at IS NULL);
+  END IF;
+END $$;
 
 DO $$
 DECLARE
   tabela TEXT;
 BEGIN
-  FOREACH tabela IN ARRAY ARRAY['locais', 'procedimentos', 'profissionais', 'clientes', 'agendamentos', 'lista_espera'] LOOP
+  FOREACH tabela IN ARRAY ARRAY['clinicas', 'locais', 'profissionais', 'clientes', 'procedimentos', 'agendamentos', 'atendimento_procedimentos_extras', 'lista_espera', 'logs_auditoria', 'whatsapp_mensagens'] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', tabela);
-    EXECUTE format(
-      'CREATE POLICY %I ON %I FOR ALL USING (clinica_id IN (SELECT minhas_clinicas())) WITH CHECK (clinica_id IN (SELECT minhas_clinicas()))',
-      'acesso_clinica_' || tabela, tabela
-    );
   END LOOP;
 END $$;
-
-ALTER TABLE logs_auditoria ENABLE ROW LEVEL SECURITY;
-CREATE POLICY ler_auditoria ON logs_auditoria FOR SELECT USING (clinica_id IN (SELECT minhas_clinicas()));
-CREATE POLICY gravar_auditoria ON logs_auditoria FOR INSERT WITH CHECK (clinica_id IN (SELECT minhas_clinicas()));
--- Sem políticas de UPDATE/DELETE: o log não pode ser alterado
