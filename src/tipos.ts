@@ -120,7 +120,34 @@ export interface MensagemWhatsapp {
   created_at: string;
 }
 
-export type EntregaWhatsapp = 'simulada' | 'enviada' | 'entregue' | 'lida' | 'falhou';
+/** RF04: dias e horário em que o profissional atende num local */
+export interface Disponibilidade {
+  id: string;
+  profissional_id: string;
+  profissional_nome: string;
+  local_id: string;
+  local_nome: string;
+  dias: number[];
+  hora_inicio: string;
+  hora_fim: string;
+  status: StatusCadastro;
+  created_at: string;
+}
+
+/** RF04: período em que o profissional não atende (local nulo = todos os locais) */
+export interface Bloqueio {
+  id: string;
+  profissional_id: string;
+  profissional_nome: string;
+  local_id: string | null;
+  local_nome: string | null;
+  inicio: string;
+  fim: string;
+  motivo: string;
+  created_at: string;
+}
+
+export type EntregaWhatsapp ='simulada' | 'enviada' | 'entregue' | 'lida' | 'falhou';
 
 export interface ResultadoEnvioWhatsapp {
   entrega: EntregaWhatsapp;

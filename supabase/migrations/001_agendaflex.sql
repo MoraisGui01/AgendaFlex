@@ -108,6 +108,35 @@ CREATE TABLE IF NOT EXISTS lista_espera (
   created_at TEXT NOT NULL
 );
 
+-- RF04: quando cada profissional atende em cada local (dias da semana + faixa de horário)
+CREATE TABLE IF NOT EXISTS disponibilidades (
+  id TEXT PRIMARY KEY,
+  clinica_id TEXT NOT NULL REFERENCES clinicas(id),
+  profissional_id TEXT NOT NULL REFERENCES profissionais(id),
+  local_id TEXT NOT NULL REFERENCES locais(id),
+  dias TEXT NOT NULL DEFAULT '[]',
+  hora_inicio TEXT NOT NULL,
+  hora_fim TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'ativo' CHECK (status IN ('ativo', 'inativo')),
+  created_at TEXT NOT NULL,
+  deleted_at TEXT NULL,
+  CHECK (hora_fim > hora_inicio)
+);
+
+-- RF04: períodos em que o profissional não atende (férias, congresso...). local_id nulo = todos os locais
+CREATE TABLE IF NOT EXISTS bloqueios (
+  id TEXT PRIMARY KEY,
+  clinica_id TEXT NOT NULL REFERENCES clinicas(id),
+  profissional_id TEXT NOT NULL REFERENCES profissionais(id),
+  local_id TEXT NULL REFERENCES locais(id),
+  inicio TEXT NOT NULL,
+  fim TEXT NOT NULL,
+  motivo TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  deleted_at TEXT NULL,
+  CHECK (fim > inicio)
+);
+
 CREATE TABLE IF NOT EXISTS logs_auditoria (
   id TEXT PRIMARY KEY,
   clinica_id TEXT NOT NULL REFERENCES clinicas(id),
@@ -140,6 +169,8 @@ CREATE INDEX IF NOT EXISTS idx_locais_clinica ON locais(clinica_id, created_at D
 CREATE INDEX IF NOT EXISTS idx_profissionais_clinica ON profissionais(clinica_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_clientes_clinica ON clientes(clinica_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_procedimentos_clinica ON procedimentos(clinica_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_disponibilidades_prof ON disponibilidades(profissional_id);
+CREATE INDEX IF NOT EXISTS idx_bloqueios_prof ON bloqueios(profissional_id, inicio);
 
 -- ---------------------------------------------------------------- Proteções do Supabase
 
@@ -171,7 +202,7 @@ DO $$
 DECLARE
   tabela TEXT;
 BEGIN
-  FOREACH tabela IN ARRAY ARRAY['clinicas', 'locais', 'profissionais', 'clientes', 'procedimentos', 'agendamentos', 'atendimento_procedimentos_extras', 'lista_espera', 'logs_auditoria', 'whatsapp_mensagens'] LOOP
+  FOREACH tabela IN ARRAY ARRAY['clinicas', 'locais', 'profissionais', 'clientes', 'procedimentos', 'agendamentos', 'atendimento_procedimentos_extras', 'lista_espera', 'disponibilidades', 'bloqueios', 'logs_auditoria', 'whatsapp_mensagens'] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', tabela);
   END LOOP;
 END $$;

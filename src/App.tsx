@@ -7,6 +7,7 @@ import { ProvedorNavegacao, useNavegacao } from './navegacao';
 import { AgendaPagina } from './paginas/Agenda';
 import { AtendimentoPagina } from './paginas/Atendimento';
 import { ClientesPagina, LocaisPagina, ProcedimentosPagina, ProfissionaisPagina } from './paginas/cadastros';
+import { HorariosPagina } from './paginas/Horarios';
 import { InicioPagina } from './paginas/Inicio';
 import { LoginPagina } from './paginas/Login';
 import { RelatoriosPagina } from './paginas/Relatorios';
@@ -20,6 +21,7 @@ const PAGINAS: Record<string, ComponentType> = {
   '/admin/profissionais': ProfissionaisPagina,
   '/admin/clientes': ClientesPagina,
   '/admin/procedimentos': ProcedimentosPagina,
+  '/admin/horarios': HorariosPagina,
 };
 
 function Conteudo() {

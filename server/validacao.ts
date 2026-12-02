@@ -67,6 +67,37 @@ export const novoAgendamentoSchema = z.object({
   observacoes: z.string().default(''),
 });
 
+// RF04: disponibilidade semanal do profissional em um local
+export const disponibilidadeSchema = z
+  .object({
+    profissional_id: z.string().min(1, 'Selecione o profissional.'),
+    local_id: z.string().min(1, 'Selecione o local.'),
+    dias: z.array(z.number().int().min(0).max(6)).min(1, 'Selecione ao menos um dia da semana.'),
+    hora_inicio: hora,
+    hora_fim: hora,
+    status: status.default('ativo'),
+  })
+  .refine((d) => paraMinutos(d.hora_fim) > paraMinutos(d.hora_inicio), {
+    message: 'O horário final deve ser depois do inicial.',
+  });
+
+const dataHora = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/, 'Data e hora em formato inválido.')
+  .refine((v) => dataValida(v.slice(0, 10)) && horaValida(v.slice(11, 16)), 'Data ou horário inexistente.')
+  .transform((v) => `${v.slice(0, 16)}:00`);
+
+// RF04: período em que o profissional não atende (local vazio = todos os locais)
+export const bloqueioSchema = z
+  .object({
+    profissional_id: z.string().min(1, 'Selecione o profissional.'),
+    local_id: z.string().nullish().transform((v) => v || null),
+    inicio: dataHora,
+    fim: dataHora,
+    motivo: z.string().trim().max(200).default(''),
+  })
+  .refine((b) => b.fim > b.inicio, { message: 'O fim do bloqueio deve ser depois do início.' });
+
 export const statusAgendamentoSchema = z.object({
   status: z.enum(['agendado', 'realizado', 'falta', 'cancelado']),
 });

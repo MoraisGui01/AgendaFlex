@@ -85,15 +85,22 @@ export function validarExpediente(horario: HorarioFuncionamento, data: string, f
   return null;
 }
 
+/** O atendimento cabe inteiro em alguma das janelas de disponibilidade? */
+export function dentroDeAlgumaJanela(faixa: Faixa, janelas: Faixa[]): boolean {
+  return janelas.some((j) => faixa.inicio >= j.inicio && faixa.fim <= j.fim);
+}
+
 /**
  * Lista os horários livres de um dia: de 30 em 30 minutos, dentro do expediente,
  * fora do intervalo e sem sobrepor nenhuma faixa já ocupada.
+ * `janelas` (RF04) restringe aos horários em que o profissional atende; null = sem restrição.
  */
 export function calcularHorariosLivres(
   horario: HorarioFuncionamento,
   data: string,
   duracaoMin: number,
   ocupadas: Faixa[],
+  janelas: Faixa[] | null = null,
 ): Faixa[] {
   if (!horario.dias.includes(diaDaSemana(data))) return [];
 
@@ -102,6 +109,7 @@ export function calcularHorariosLivres(
   for (let inicio = paraMinutos(horario.abertura); inicio + duracaoMin <= fechamento; inicio += PASSO_DA_GRADE_MIN) {
     const faixa = { inicio, fim: inicio + duracaoMin };
     if (validarExpediente(horario, data, faixa)) continue;
+    if (janelas && !dentroDeAlgumaJanela(faixa, janelas)) continue;
     if (ocupadas.some((ocupada) => seSobrepoem(faixa, ocupada))) continue;
     livres.push(faixa);
   }

@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import {
+  agendaDoProfissional,
   carregarRecursos,
   faixasOcupadas,
+  garantirAgendaDoProfissional,
   garantirExpediente,
   garantirSemChoque,
 } from '../agenda.ts';
@@ -86,11 +88,21 @@ export function rotasAgendamentos(banco: Banco, whatsapp: ClienteWhatsapp): Rout
 
       const duracao = recursos.procedimento.duracao_min;
       const ocupadas = await faixasOcupadas(banco, data, profissional_id, local_id);
-      const livres = calcularHorariosLivres(recursos.local.horario, data, duracao, ocupadas);
+      const { janelas, bloqueios } = await agendaDoProfissional(banco, profissional_id, local_id, data);
+      const livres = calcularHorariosLivres(recursos.local.horario, data, duracao, [...ocupadas, ...bloqueios], janelas);
+
+      let motivo: string | undefined;
+      if (livres.length === 0) {
+        motivo = janelas && janelas.length === 0
+          ? 'O profissional não atende neste local nesse dia da semana.'
+          : bloqueios.length > 0
+            ? `Sem horários: o profissional tem bloqueio nesta data${bloqueios[0].motivo ? ` (${bloqueios[0].motivo})` : ''}.`
+            : 'Nenhum horário livre nesta data.';
+      }
 
       res.json({
         duracao_min: duracao,
-        motivo: livres.length === 0 ? 'Nenhum horário livre nesta data.' : undefined,
+        motivo,
         slots: livres.map((f) => ({
           hora_inicio: paraHora(f.inicio),
           hora_fim: paraHora(f.fim),
@@ -142,6 +154,7 @@ export function rotasAgendamentos(banco: Banco, whatsapp: ClienteWhatsapp): Rout
         const inicio = paraMinutos(hora);
         const fim = inicio + r.procedimento.duracao_min;
         garantirExpediente(r.local.horario, data, { inicio, fim });
+        await garantirAgendaDoProfissional(tx, dados, data, { inicio, fim });
 
         const fimIso = montarDataHora(data, fim);
         await garantirSemChoque(tx, { ...dados, inicio: inicioIso, fim: fimIso });

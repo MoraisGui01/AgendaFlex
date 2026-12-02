@@ -4,6 +4,7 @@ import type { Banco } from './banco/conexao.ts';
 import { tratadorDeErros } from './http.ts';
 import { rotasAgendamentos } from './rotas/agendamentos.ts';
 import { rotasCadastros } from './rotas/cadastros.ts';
+import { rotasDisponibilidade } from './rotas/disponibilidade.ts';
 import { rotasListaEspera } from './rotas/listaEspera.ts';
 import { rotasRelatorios } from './rotas/relatorios.ts';
 import { rotasSessao } from './rotas/sessao.ts';
@@ -37,6 +38,7 @@ export function criarApi(
   api.use(rotasSessao(banco));
   api.use(rotasCadastros(banco));
   api.use(rotasAgendamentos(banco, whatsapp));
+  api.use(rotasDisponibilidade(banco));
   api.use(rotasListaEspera(banco));
   api.use(rotasWhatsapp(banco, whatsapp));
   api.use(rotasRelatorios(banco));

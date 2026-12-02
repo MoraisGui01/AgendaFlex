@@ -67,6 +67,12 @@ const MODELO_DIA = [
   { profissional: 'prof-ana', local: 'loc-centro-proc', procedimento: 'proc-laser', hora: '16:00' },
 ];
 
+const DISPONIBILIDADES = [
+  { profissional: 'prof-ana', local: 'loc-centro-01', dias: [1, 2, 3, 4, 5], inicio: '08:00', fim: '12:00' },
+  { profissional: 'prof-ana', local: 'loc-centro-proc', dias: [1, 2, 3, 4, 5], inicio: '13:30', fim: '18:00' },
+  { profissional: 'prof-bruno', local: 'loc-centro-02', dias: [1, 2, 3, 4, 5], inicio: '09:00', fim: '17:00' },
+];
+
 function dataLocal(deslocamentoDias: number): string {
   const d = new Date();
   d.setDate(d.getDate() + deslocamentoDias);
@@ -165,6 +171,21 @@ export async function popularSeVazio(banco: Banco): Promise<void> {
         ],
       );
     }
+
+    // RF04: disponibilidades e um bloqueio de exemplo.
+    // Carla e Diego ficam sem disponibilidade cadastrada: atendem em todo o expediente do local.
+    for (const [i, d] of DISPONIBILIDADES.entries()) {
+      await tx.executar(
+        `INSERT INTO disponibilidades (id, clinica_id, profissional_id, local_id, dias, hora_inicio, hora_fim, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'ativo', ?)`,
+        [`disp-demo-${i + 1}`, CLINICA_ID, d.profissional, d.local, JSON.stringify(d.dias), d.inicio, d.fim, agora],
+      );
+    }
+    await tx.executar(
+      `INSERT INTO bloqueios (id, clinica_id, profissional_id, local_id, inicio, fim, motivo, created_at)
+       VALUES ('bloq-demo-1', ?, 'prof-bruno', NULL, ?, ?, 'Congresso de Cardiologia', ?)`,
+      [CLINICA_ID, `${dataLocal(7)}T08:00:00`, `${dataLocal(8)}T18:00:00`, agora],
+    );
 
     await tx.executar(
       `INSERT INTO logs_auditoria (id, clinica_id, usuario, acao, entidade, entidade_id, detalhes, created_at)
