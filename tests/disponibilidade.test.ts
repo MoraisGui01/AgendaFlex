@@ -162,4 +162,9 @@ describe('RF04 — Gerenciar horários', () => {
     await diego.get('/api/disponibilidades').expect(403);
     await diego.post('/api/bloqueios').send({ profissional_id: ids['prof-diego'], inicio: `${DIA}T08:00`, fim: `${DIA}T09:00` }).expect(403);
   });
+
+  it('editar bloqueio inexistente responde 404 antes de validar os dados', async () => {
+    const r = await api.put('/api/bloqueios/nao-existe').send({ inicio: 'x' }).expect(404);
+    assert.match(r.body.error, /Bloqueio não encontrado/);
+  });
 });

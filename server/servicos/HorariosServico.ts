@@ -126,10 +126,13 @@ export class BloqueioServico {
     return this.resposta(repos, bloqueio);
   }
 
-  async atualizar(ctx: Contexto, id: string, dados: DadosBloqueio) {
+  buscar(ctx: Contexto, id: string): Promise<Bloqueio> {
+    return this.repos.daClinica(ctx.clinicaId).bloqueios.buscar(id);
+  }
+
+  async atualizar(ctx: Contexto, atual: Bloqueio, dados: DadosBloqueio) {
     const { usuario } = ctx;
     const repos = this.repos.daClinica(ctx.clinicaId);
-    const atual = await repos.bloqueios.buscar(id);
     const alterado = new Bloqueio(atual.id, dados);
     await this.conferirCadastros(repos, alterado);
     await repos.transacao(async (r) => {
