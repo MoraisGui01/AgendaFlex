@@ -64,8 +64,10 @@ export class HorariosControlador extends Controlador {
     router.put(
       '/bloqueios/:id',
       this.acao(async (req, res) => {
+        // Primeiro confere se o bloqueio existe (404), depois os dados enviados (400)
+        const atual = await this.bloqueios.buscar(req.params.id);
         const dados = this.validar(bloqueioSchema, req.body);
-        res.json(await this.bloqueios.atualizar(req.params.id, dados, this.usuario(req)));
+        res.json(await this.bloqueios.atualizar(atual, dados, this.usuario(req)));
       }),
     );
 

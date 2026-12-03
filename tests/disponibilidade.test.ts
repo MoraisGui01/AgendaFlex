@@ -144,4 +144,9 @@ describe('RF04 — Gerenciar horários', () => {
       .send({ profissional_id: 'prof-diego', inicio: `${DIA}T16:00`, fim: `${DIA}T10:00` })
       .expect(400);
   });
+
+  it('editar bloqueio inexistente responde 404 antes de validar os dados', async () => {
+    const r = await request(app).put('/api/bloqueios/nao-existe').send({ inicio: 'x' }).expect(404);
+    assert.match(r.body.error, /Bloqueio não encontrado/);
+  });
 });

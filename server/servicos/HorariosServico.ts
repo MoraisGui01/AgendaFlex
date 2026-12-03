@@ -115,8 +115,11 @@ export class BloqueioServico {
     return this.resposta(bloqueio);
   }
 
-  async atualizar(id: string, dados: DadosBloqueio, usuario: string) {
-    const atual = await this.repos.bloqueios.buscar(id);
+  buscar(id: string): Promise<Bloqueio> {
+    return this.repos.bloqueios.buscar(id);
+  }
+
+  async atualizar(atual: Bloqueio, dados: DadosBloqueio, usuario: string) {
     const alterado = new Bloqueio(atual.id, dados);
     await this.conferirCadastros(alterado);
     await this.repos.transacao(async (r) => {
