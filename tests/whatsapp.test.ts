@@ -3,9 +3,11 @@ import crypto from 'node:crypto';
 import { before, describe, it } from 'node:test';
 import request from 'supertest';
 import { abrirBancoMemoria } from '../server/banco/conexao.ts';
+import { MensagemConfirmacao } from '../server/dominio/MensagemConfirmacao.ts';
 import { chaveTelefone, type ClienteWhatsapp, normalizarTelefone } from '../server/whatsapp/cliente.ts';
-import { interpretarResposta } from '../server/whatsapp/fluxo.ts';
 import { type Ambiente, prepararAmbiente, proximaQuinta } from './apoio.ts';
+
+const interpretarResposta = MensagemConfirmacao.interpretarResposta;
 
 // Integração com a WhatsApp Cloud API, com um cliente falso no lugar da Meta
 

@@ -84,17 +84,42 @@ export function configDoAmbiente(env: NodeJS.ProcessEnv = process.env): ConfigWh
   };
 }
 
-export function criarClienteWhatsapp(config: ConfigWhatsapp = configDoAmbiente()): ClienteWhatsapp {
-  const ativo = Boolean(config.token && config.phoneNumberId);
+/**
+ * Implementação real da interface ClienteWhatsapp, falando com a Graph API da Meta.
+ * Nos testes, qualquer objeto que siga a interface pode substituí-la (polimorfismo).
+ */
+export class ClienteWhatsappCloud implements ClienteWhatsapp {
+  readonly ativo: boolean;
 
-  async function enviar(corpo: Record<string, unknown>): Promise<ResultadoEnvio> {
-    if (!ativo) throw new ErroWhatsapp('WhatsApp Cloud API não configurada.');
+  constructor(readonly config: ConfigWhatsapp) {
+    this.ativo = Boolean(config.token && config.phoneNumberId);
+  }
+
+  enviarTemplate(telefone: string, parametros: string[]): Promise<ResultadoEnvio> {
+    return this.enviar({
+      to: normalizarTelefone(telefone),
+      type: 'template',
+      template: {
+        name: this.config.template,
+        language: { code: this.config.idioma },
+        components: [{ type: 'body', parameters: parametros.map((text) => ({ type: 'text', text })) }],
+      },
+    });
+  }
+
+  enviarTexto(telefone: string, texto: string): Promise<ResultadoEnvio> {
+    return this.enviar({ to: normalizarTelefone(telefone), type: 'text', text: { body: texto, preview_url: false } });
+  }
+
+  private async enviar(corpo: Record<string, unknown>): Promise<ResultadoEnvio> {
+    if (!this.ativo) throw new ErroWhatsapp('WhatsApp Cloud API não configurada.');
+    const { versao, phoneNumberId, token } = this.config;
 
     let resposta: Response;
     try {
-      resposta = await fetch(`https://graph.facebook.com/${config.versao}/${config.phoneNumberId}/messages`, {
+      resposta = await fetch(`https://graph.facebook.com/${versao}/${phoneNumberId}/messages`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${config.token}`, 'Content-Type': 'application/json' },
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ messaging_product: 'whatsapp', ...corpo }),
         signal: AbortSignal.timeout(10_000),
       });
@@ -111,23 +136,8 @@ export function criarClienteWhatsapp(config: ConfigWhatsapp = configDoAmbiente()
     if (!id) throw new ErroWhatsapp('Resposta inesperada da API do WhatsApp.');
     return { id };
   }
+}
 
-  return {
-    ativo,
-    config,
-    enviarTemplate(telefone, parametros) {
-      return enviar({
-        to: normalizarTelefone(telefone),
-        type: 'template',
-        template: {
-          name: config.template,
-          language: { code: config.idioma },
-          components: [{ type: 'body', parameters: parametros.map((text) => ({ type: 'text', text })) }],
-        },
-      });
-    },
-    enviarTexto(telefone, texto) {
-      return enviar({ to: normalizarTelefone(telefone), type: 'text', text: { body: texto, preview_url: false } });
-    },
-  };
+export function criarClienteWhatsapp(config: ConfigWhatsapp = configDoAmbiente()): ClienteWhatsapp {
+  return new ClienteWhatsappCloud(config);
 }

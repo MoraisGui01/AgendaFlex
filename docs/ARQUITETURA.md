@@ -36,9 +36,11 @@ flowchart LR
     FB[Firebase Auth<br/>login Google]
   end
   subgraph "Processo Node (server.ts)"
-    MW[Express<br/>exigirLogin<br/>exigirOrganizacao]
-    R[Rotas<br/>server/rotas]
-    D[Regras de domínio<br/>agenda.ts · horarios.ts]
+    MW[Express<br/>exigirLogin<br/>exigirOrganizacao<br/>limitarProfissional]
+    R[Controladores<br/>server/controladores]
+    S[Serviços<br/>server/servicos]
+    D[Domínio<br/>server/dominio]
+    RP[Repositórios<br/>server/repositorios]
     B[Interface Banco<br/>banco/conexao.ts]
   end
   SQLITE[(SQLite<br/>agendaflex.db)]
@@ -50,8 +52,8 @@ flowchart LR
   UI -- "ID Token" --> FB
   UI -- "fetch /api + Bearer token<br/>+ X-Organizacao-Id" --> MW
   MW -- "valida assinatura" --> GOOGLE
-  MW --> R --> D --> B
-  R --> B
+  MW --> R --> S --> D
+  S --> RP --> B
   B -- desenvolvimento --> SQLITE
   B -- produção --> PG
   ZAP -- "resposta 1 / 2<br/>(assinada)" --> WH --> D
@@ -64,7 +66,7 @@ flowchart LR
 | Autenticação | Firebase Authentication (Google) + `jose` no servidor | `src/lib/firebase.ts`, `server/auth.ts` |
 | API | Express 4 + Zod | `server/` |
 | Persistência | SQLite (`better-sqlite3`) no desenvolvimento, Supabase (`pg`) em produção | `server/banco/` |
-| Integração WhatsApp | WhatsApp Cloud API (Meta), com modo simulado | `server/whatsapp/`, `server/rotas/whatsapp*.ts` |
+| Integração WhatsApp | WhatsApp Cloud API (Meta), com modo simulado | `server/whatsapp/`, `server/servicos/WhatsappServico.ts` |
 
 ---
 
@@ -74,32 +76,52 @@ flowchart LR
 AgendaFlex/
 ├── server.ts                    Ponto de entrada: abre o banco, cria o esquema, popula, sobe a API e o front
 ├── server/                      BACK-END
-│   ├── app.ts                   Composição da API (middlewares + roteadores)
+│   ├── app.ts                   Raiz de composição: instancia repositórios, serviços e controladores
 │   ├── config.ts                Leitura centralizada das variáveis de ambiente
-│   ├── auth.ts                  Middleware de login (token Firebase) e identificação do operador
-│   ├── http.ts                  ErroHttp, invólucro de rotas async, validação Zod, tratador de erros
+│   ├── auth.ts                  Login (token Firebase), organização da requisição, limite do papel profissional, operador
+│   ├── http.ts                  Invólucro de rotas async, validação Zod, tratador central de erros
 │   ├── validacao.ts             Esquemas Zod de toda entrada da API
-│   ├── horarios.ts              Regras de horário PURAS (sem banco): expediente, intervalo, slots livres
-│   ├── agenda.ts                Regras de agenda que consultam o banco: recursos ativos, choques
-│   ├── auditoria.ts             Gravação do log de auditoria (LGPD)
-│   ├── organizacoes.ts          Tenant: nome único, criação com clínica e dono, vínculos da equipe
-│   ├── whatsapp/                Cliente da WhatsApp Cloud API e regras da confirmação
-│   ├── banco/
-│   │   ├── conexao.ts           Interface Banco + adaptadores SQLite e Supabase (PostgreSQL) + transações
-│   │   ├── esquema.ts           Esquema único (CREATE TABLE IF NOT EXISTS) + proteções do Supabase
-│   │   └── semente.ts           Dados de demonstração para uma organização vazia (ids novos a cada carga)
-│   └── rotas/                   Um roteador Express por módulo funcional
-│       ├── cadastros.ts         CRUD genérico de locais, profissionais, clientes, procedimentos
-│       ├── agendamentos.ts      Disponibilidade, agendar, mudar status, procedimentos extras
-│       ├── disponibilidade.ts   Disponibilidade semanal e bloqueios dos profissionais (RF04)
-│       ├── listaEspera.ts       Lista de espera
-│       ├── organizacoes.ts      /auth/me, criar organização, dados da organização atual
-│       ├── equipe.ts            Convites, papéis e remoção de acesso
-│       ├── perfil.ts            Cadastro do próprio profissional (/meu-perfil)
-│       ├── whatsapp.ts          Painel do WhatsApp: mensagens, lembrete, resposta manual/simulada
-│       ├── whatsappWebhook.ts   Webhook público da Meta (assinatura X-Hub-Signature-256)
-│       ├── relatorios.ts        Indicadores e log de auditoria
-│       └── sessao.ts            Auditoria de login/logoff
+│   ├── horarios.ts              Cálculos de horário PUROS (minutos, sobreposição, grade de slots)
+│   ├── organizacoes.ts          Tenant: nome único, criação com clínica e dono, vínculos da equipe (usado também pelos scripts)
+│   ├── dominio/                 ENTIDADES e OBJETOS DE VALOR (regras de negócio, sem banco nem HTTP)
+│   │   ├── Entidade.ts          Classe base abstrata (identidade por id)
+│   │   ├── erros.ts             Hierarquia de erros: ErroAplicacao → NaoEncontrado, RequisicaoInvalida, Proibido, Conflito…
+│   │   ├── Faixa.ts             FaixaHorario (objeto de valor)
+│   │   ├── cadastros.ts         Cadastro (abstrata) → Local, Profissional, Cliente, Procedimento; HorarioFuncionamento
+│   │   ├── Agendamento.ts       Agendamento (máquina de estados) e ExtraAtendimento
+│   │   ├── horarios.ts          Disponibilidade, Bloqueio e AgendaDoProfissional (RF04)
+│   │   ├── PedidoEspera.ts      Pedido da lista de espera
+│   │   ├── MensagemConfirmacao.ts  Textos e interpretação das respostas do WhatsApp
+│   │   ├── Relatorio.ts         RelatorioDeOcupacao (indicadores)
+│   │   └── Relogio.ts           Hora atual no fuso da clínica
+│   ├── repositorios/            ACESSO A DADOS: o único lugar com SQL (sempre filtrado pela clínica da organização)
+│   │   ├── Repositorio.ts       Classe base abstrata (banco + clínica)
+│   │   ├── cadastros.ts         CadastroRepositorio<T> (genérico) → Local/Profissional/Cliente/ProcedimentoRepositorio
+│   │   ├── AgendamentoRepositorio.ts
+│   │   ├── horarios.ts          DisponibilidadeRepositorio, BloqueioRepositorio
+│   │   ├── organizacoes.ts      OrganizacaoRepositorio, EquipeRepositorio
+│   │   ├── outros.ts            ListaEspera, MensagemWhatsapp e Auditoria
+│   │   └── Repositorios.ts      Unidade de trabalho: todos os repositórios de uma conexão/transação e clínica
+│   ├── servicos/                CASOS DE USO: orquestram domínio + repositórios + auditoria
+│   │   ├── Contexto.ts          Contexto da requisição (organização, clínica, papel, profissional, usuário)
+│   │   ├── CadastroServico.ts   CRUD genérico com auditoria; ClienteServico.ts herda e acrescenta a LGPD
+│   │   ├── AgendaServico.ts     Recursos ativos, agenda do profissional, choque, horários livres
+│   │   ├── AgendamentoServico.ts  Agendar, mudar status (com as restrições do papel profissional), procedimentos extras
+│   │   ├── HorariosServico.ts   DisponibilidadeServico e BloqueioServico (RF04)
+│   │   ├── OrganizacaoServico.ts  Conta, Organizacao, Equipe e Perfil (cadastro do próprio profissional)
+│   │   ├── WhatsappServico.ts   Confirmação, lembretes, simulação e webhook da Meta
+│   │   └── outros.ts            ListaEspera, Relatorio e Sessao
+│   ├── controladores/           CAMADA HTTP: traduzem requisição ↔ caso de uso
+│   │   ├── Controlador.ts       Classe base abstrata (registrar rotas, validar, montar o Contexto)
+│   │   ├── CadastroControlador.ts  Genérico, uma instância por cadastro
+│   │   ├── AgendamentoControlador.ts, HorariosControlador.ts
+│   │   ├── OrganizacaoControlador.ts  Conta (/auth/me, criar organização), Organizacao, Equipe e Perfil
+│   │   └── outros.ts            ListaEspera, Relatorio, Sessao, Whatsapp e WebhookWhatsapp
+│   ├── whatsapp/cliente.ts      Interface ClienteWhatsapp + ClienteWhatsappCloud (Graph API da Meta)
+│   └── banco/
+│       ├── conexao.ts           Interface Banco + adaptadores SQLite e Supabase (PostgreSQL) + transações
+│       ├── esquema.ts           Esquema único (CREATE TABLE IF NOT EXISTS), migrações + proteções do Supabase
+│       └── semente.ts           Dados de demonstração para uma organização vazia (ids novos a cada carga)
 ├── src/                         FRONT-END
 │   ├── main.tsx                 Montagem do React
 │   ├── App.tsx                  Provedores + tabela de páginas por caminho
@@ -125,8 +147,8 @@ AgendaFlex/
 
 **Critério de organização:**
 
-- No **back-end**, a divisão é por **responsabilidade técnica** (infra HTTP, validação, domínio, banco)
-  e, dentro de `rotas/`, por **módulo funcional**.
+- No **back-end**, a divisão é por **camada orientada a objetos** (domínio, repositórios, serviços,
+  controladores) e, dentro de cada camada, por **módulo funcional**.
 - No **front-end**, a divisão é por **papel do código**: `paginas/` (telas), `layout/` (moldura),
   `ui/` (componentes sem regra de negócio), `lib/` (infraestrutura) e `auth/` (estado global).
 - Os nomes de arquivos, funções e variáveis estão em **português**, seguindo o vocabulário do domínio
@@ -155,47 +177,200 @@ sequenceDiagram
   participant F as Front (api.ts)
   participant A as exigirLogin (auth.ts)
   participant O as exigirOrganizacao (auth.ts)
-  participant R as Rota (rotas/*.ts)
-  participant V as validar (http.ts + Zod)
-  participant T as banco.transacao
-  participant D as agenda.ts / horarios.ts
-  participant L as auditar
+  participant C as AgendamentoControlador
+  participant S as AgendamentoServico
+  participant AG as AgendaServico
+  participant D as Agendamento (entidade)
+  participant R as Repositorios da clínica (transação)
+  participant W as WhatsappServico
   participant E as tratadorDeErros
 
   F->>A: POST /api/agendamentos (Bearer token + X-Organizacao-Id)
   A->>A: jwtVerify
   A->>O: req.usuario preenchido
   O->>O: vínculo ativo do e-mail com a organização?
-  O->>R: req.organizacao = { id, papel, clinicaId }
-  R->>V: valida o corpo
-  R->>T: abre transação (fila + lock)
-  T->>D: carregarRecursos(clinicaId), garantirExpediente, garantirSemChoque
-  T->>T: INSERT agendamento
-  T->>L: INSERT logs_auditoria
-  T-->>R: COMMIT
-  R->>R: enviarPedidoConfirmacao (WhatsApp, fora da transação)
-  R-->>F: 201 JSON
-  Note over R,E: Qualquer ErroHttp lançado vira<br/>{ error } com o status certo
+  O->>C: req.organizacao = { id, papel, clinicaId, profissionalId }
+  C->>C: validar(novoAgendamentoSchema)
+  C->>S: agendar(contexto, dados)
+  S->>R: repos.daClinica(clinicaId).transacao(r => ...) (fila + lock)
+  S->>AG: carregarRecursos(r) → Local, Profissional, Procedimento, Cliente
+  S->>D: Agendamento.agendar(...) (calcula o fim e confere o expediente)
+  S->>AG: agendaDoProfissional(r).garantirAtende(faixa) e garantirSemChoque(r)
+  S->>R: agendamentos.inserir(ag) + auditoria.registrar(...)
+  R-->>S: COMMIT
+  S->>W: enviarPedidoConfirmacao(clinicaId, id)
+  S-->>C: { ok, id, ..., whatsapp }
+  C-->>F: 201 JSON
+  Note over C,E: Qualquer ErroAplicacao lançado (domínio ou serviço)<br/>vira { error } com o status certo
 ```
 
-### 3.3 Responsabilidades dos módulos
+### 3.3 Camadas orientadas a objetos
 
-| Módulo | Responsabilidade | Depende de |
+O back-end é organizado em quatro camadas de classes. Cada camada só conhece a de baixo:
+
+| Camada | Pasta | Responsabilidade | Não pode |
+| --- | --- | --- | --- |
+| **Controladores** | `controladores/` | Ler e validar a requisição, chamar o serviço, devolver JSON | Ter regra de negócio ou SQL |
+| **Serviços** | `servicos/` | Casos de uso: abrir transação, buscar entidades, aplicar regras, gravar e auditar | Conhecer Express (`req`/`res`) |
+| **Domínio** | `dominio/` | Entidades e objetos de valor com o estado e as regras do negócio | Acessar banco ou HTTP |
+| **Repositórios** | `repositorios/` | SQL: converter linhas ↔ entidades | Decidir regra de negócio |
+
+```text
+controladores  ──►  servicos  ──►  dominio
+                       │
+                       └──────►  repositorios  ──►  banco (interface Banco)
+```
+
+O `app.ts` é a **raiz de composição**: cria um `Repositorios`, os serviços e os controladores e
+injeta as dependências pelo construtor. Por isso os testes trocam o login e o cliente do WhatsApp
+sem mudar nenhuma classe.
+
+#### Diagrama de classes (principais)
+
+```mermaid
+classDiagram
+  class Entidade {
+    <<abstract>>
+    +id: string
+    +novoId()$ string
+    +igual(outra) boolean
+  }
+  class Cadastro {
+    <<abstract>>
+    +nome: string
+    +status: StatusCadastro
+    +ativo: boolean
+  }
+  class Local {
+    +horario: HorarioFuncionamento
+    +garantirExpediente(data, faixa)
+    +avisoParaDisponibilidade(dias, faixa)
+  }
+  class Profissional {
+    +procedimentosVinculados: string[]
+    +atende(procedimento) boolean
+  }
+  class Cliente
+  class Procedimento {
+    +duracaoMin: number
+    +valor: number
+  }
+  class Agendamento {
+    -status: StatusAgendamento
+    -whatsappStatus: EstadoWhatsapp
+    -valorTotal: number
+    +agendar(...)$ Agendamento
+    +alterarStatus(novo) Transicao
+    +responderPeloWhatsapp(estado) Transicao
+    +adicionarExtra(...) ExtraAtendimento
+  }
+  class Disponibilidade {
+    +atendeEm(localId, dia) boolean
+    +garantirSemConflitoCom(outras)
+  }
+  class Bloqueio {
+    +recorteNoDia(data) BloqueioNoDia
+  }
+  class AgendaDoProfissional {
+    +janelas: FaixaHorario[]
+    +garantirAtende(faixa)
+    +motivoSemHorarios() string
+  }
+  class FaixaHorario {
+    <<value object>>
+    +sobrepoe(outra) boolean
+    +contidaEm(outra) boolean
+  }
+  Entidade <|-- Cadastro
+  Cadastro <|-- Local
+  Cadastro <|-- Profissional
+  Cadastro <|-- Cliente
+  Cadastro <|-- Procedimento
+  Entidade <|-- Agendamento
+  Entidade <|-- Disponibilidade
+  Entidade <|-- Bloqueio
+  Entidade <|-- PedidoEspera
+  Agendamento *-- ExtraAtendimento
+  AgendaDoProfissional o-- Disponibilidade
+  AgendaDoProfissional o-- Bloqueio
+  Local *-- HorarioFuncionamento
+
+  class Repositorio {
+    <<abstract>>
+    #banco: Banco
+    #clinicaId: string
+  }
+  class CadastroRepositorio~T~ {
+    <<abstract>>
+    #paraEntidade(linha)* T
+    +listar(filtro)
+    +buscarAtivo(id) T
+    +inserir() / atualizar() / arquivar()
+  }
+  Repositorio <|-- CadastroRepositorio
+  CadastroRepositorio <|-- LocalRepositorio
+  CadastroRepositorio <|-- ProfissionalRepositorio
+  CadastroRepositorio <|-- ClienteRepositorio
+  CadastroRepositorio <|-- ProcedimentoRepositorio
+  Repositorio <|-- AgendamentoRepositorio
+  Repositorio <|-- DisponibilidadeRepositorio
+  Repositorio <|-- BloqueioRepositorio
+  class Repositorios {
+    <<unit of work>>
+    +daClinica(clinicaId) Repositorios
+    +transacao(fn)
+  }
+  Repositorios *-- LocalRepositorio
+  Repositorios *-- AgendamentoRepositorio
+
+  class CadastroServico~T~ {
+    #adicionaisAoCriar()
+    #adicionaisAoEditar()
+    +criar() / atualizar() / arquivar()
+  }
+  CadastroServico <|-- ClienteServico
+  AgendamentoServico --> AgendaServico
+  AgendamentoServico --> WhatsappServico
+  WhatsappServico --> ClienteWhatsapp
+
+  class ClienteWhatsapp {
+    <<interface>>
+    +enviarTemplate()
+    +enviarTexto()
+  }
+  ClienteWhatsapp <|.. ClienteWhatsappCloud
+
+  class Controlador {
+    <<abstract>>
+    #registrar(router)*
+    +criarRouter() Router
+  }
+  Controlador <|-- CadastroControlador
+  Controlador <|-- AgendamentoControlador
+  Controlador <|-- HorariosControlador
+  Controlador <|-- WhatsappControlador
+
+  class ErroAplicacao {
+    +status: number
+  }
+  ErroAplicacao <|-- NaoEncontradoErro
+  ErroAplicacao <|-- RequisicaoInvalidaErro
+  ErroAplicacao <|-- ProibidoErro
+  ErroAplicacao <|-- ConflitoErro
+  ConflitoErro <|-- HorarioIndisponivelErro
+```
+
+#### Como os pilares da orientação a objetos aparecem
+
+| Pilar | Onde | Exemplo |
 | --- | --- | --- |
-| `config.ts` | Única fonte de variáveis de ambiente e constantes (`PORTA`, `SUPABASE_DB_URL`, `DONO_ORGANIZACAO_DEMO`) | `dotenv` |
-| `http.ts` | Infraestrutura HTTP: `ErroHttp`, `rota()`, `validar()`, `tratadorDeErros` | Express, Zod |
-| `auth.ts` | Login (`exigirLogin`), tenant da requisição (`exigirOrganizacao`, `exigirDono`) e operador da auditoria | `jose`, `config`, `organizacoes` |
-| `organizacoes.ts` | Nome único, criação de organização com clínica e dono, vínculos da equipe | `banco`, `http` |
-| `validacao.ts` | Contratos de entrada (esquemas Zod) | `horarios` |
-| `horarios.ts` | Cálculo puro de horários; não conhece banco nem HTTP | — |
-| `agenda.ts` | Regras de agenda que precisam do banco; lança `ErroHttp` | `banco`, `horarios`, `http` |
-| `auditoria.ts` | Registro de quem fez o quê | `banco` |
-| `banco/*` | Acesso a dados independente do SGBD | `better-sqlite3`, `pg` |
-| `whatsapp/*` | Envio pela Cloud API, interpretação das respostas, webhook | `banco`, `agenda`, `auditoria` |
-| `rotas/*` | Orquestração: valida, abre transação, chama regras, grava, audita | todos acima |
+| **Encapsulamento** | `Agendamento` | `status`, `valorTotal`, `fim` são privados; só mudam por `alterarStatus`, `responderPeloWhatsapp` e `adicionarExtra`, que aplicam as regras. |
+| **Herança** | `Cadastro`, `CadastroRepositorio`, `CadastroServico`, `Controlador`, `ErroAplicacao` | `ClienteServico extends CadastroServico` reaproveita o CRUD e só acrescenta a LGPD. |
+| **Polimorfismo** | `paraEntidade`, ganchos do `CadastroServico`, `ClienteWhatsapp` | Cada repositório monta sua entidade; o tratador de erros trata qualquer `ErroAplicacao` pelo `status`; os testes usam um `ClienteWhatsapp` falso. |
+| **Abstração** | classes `abstract` e a interface `Banco` | Os serviços falam com `Repositorios` sem saber se o banco é SQLite ou PostgreSQL. |
 
-As dependências seguem uma direção só: **rotas → domínio → banco**. `horarios.ts` está no centro e
-não depende de nada, por isso é o arquivo mais fácil de testar.
+`horarios.ts` continua como um módulo de funções puras de cálculo (minutos, sobreposição, grade de
+horários); as classes do domínio (`FaixaHorario`, `HorarioFuncionamento`) o usam internamente.
 
 ### 3.4 API REST
 
@@ -275,9 +450,11 @@ erDiagram
   `membro`). O convite é o próprio vínculo: não há aceite. A remoção é lógica (`removido_em`), e
   reconvidar reativa a linha.
 - **Resolução por requisição.** `exigirOrganizacao` lê `X-Organizacao-Id`, confere o vínculo e preenche
-  `req.organizacao.clinicaId`. Toda listagem e toda busca por id filtram por essa clínica, então um id de
-  outra organização se comporta como inexistente (404). As funções de domínio (`carregarRecursos`,
-  `faixasOcupadas`, `garantirSemChoque`, `auditar`, `carregarAgendamento`) recebem a clínica por parâmetro.
+  `req.organizacao.clinicaId`. O controlador monta o `Contexto` (organização, clínica, papel,
+  profissional e usuário) e o entrega ao serviço, que pega os repositórios presos à clínica com
+  `repos.daClinica(ctx.clinicaId)`. Todo SQL dos repositórios filtra por essa clínica, inclusive os
+  `UPDATE`s, então um id de outra organização se comporta como inexistente (404). Um repositório criado
+  sem clínica recusa as consultas da clínica (falha fechada).
 - **Profissional = membro pelo e-mail.** `profissionais.email` (opcional, único entre os não
   arquivados da clínica) é o mesmo e-mail de `organizacao_usuarios`. `GET /api/equipe` devolve
   `profissional_id` e `profissional_nome` de cada membro; a tela Equipe oferece convidar os
@@ -294,11 +471,12 @@ erDiagram
   404 (falha fechada: o acesso não é ampliado).
 - **Disponibilidade e bloqueios (RF04).** As tabelas `disponibilidades` e `bloqueios` têm
   `clinica_id` como as demais; as rotas filtram pela clínica da organização e conferem que
-  profissional e local são dela. `agendaDoProfissional(banco, clinicaId, …)` alimenta a
-  disponibilidade e `garantirAgendaDoProfissional` barra o agendamento fora da janela ou bloqueado.
-  O papel profissional não acessa essas rotas.
+  profissional e local são dela. `AgendaServico.agendaDoProfissional` (com os repositórios da clínica)
+  alimenta os horários livres e `AgendaDoProfissional.garantirAtende` barra o agendamento fora da
+  janela ou bloqueado. O papel profissional não acessa essas rotas.
 - **WhatsApp.** O webhook da Meta não tem login nem organização: ele acha o agendamento pela mensagem
-  citada ou pelo telefone, em todas as organizações, e usa o `clinica_id` do próprio agendamento. O
+  citada ou pelo telefone, em todas as organizações (`Repositorios` sem clínica, só nessas consultas
+  globais), e daí em diante usa `daClinica(clinica_id)` do próprio agendamento. O
   número de WhatsApp é um só para todas as organizações (limitação conhecida, seção 9).
 - **Organização nova começa vazia.** `npm run demo` popula uma organização com dados de exemplo
   (ids gerados a cada carga, para não colidir entre organizações).
@@ -422,19 +600,22 @@ grava a auditoria com o `clinica_id` do agendamento, então continua compatível
 
 | Padrão | Onde | Como aparece |
 | --- | --- | --- |
-| **Arquitetura em camadas** | `server/` | Rotas (apresentação) → `agenda.ts`/`horarios.ts` (domínio) → `banco/` (dados). |
-| **Monólito modular** | `server.ts` | Um processo serve API e SPA; módulos separados por roteador. |
-| **Núcleo funcional, casca imperativa** | `horarios.ts`, `montarRelatorio` | Regras puras, sem banco nem HTTP; as rotas fazem a E/S e chamam essas funções. |
-| **Transaction Script** (Fowler) | `rotas/agendamentos.ts`, `whatsapp.ts` | Cada caso de uso é um procedimento que valida, consulta, grava e audita dentro de uma transação. |
-| **Validação na fronteira** | `validacao.ts` + `validar()` | Toda entrada passa por um esquema Zod antes de chegar à regra de negócio. |
+| **Arquitetura em camadas** | `server/` | Controladores → serviços → domínio, com repositórios isolando o banco. |
+| **Domain Model** (Fowler) | `dominio/` | Entidades com estado e comportamento (`Agendamento`, `Local`, `Disponibilidade`…), sem banco nem HTTP. |
+| **Service Layer** (Fowler) | `servicos/` | Cada caso de uso é um método de serviço que abre a transação, usa as entidades, grava e audita. |
+| **Repository + Data Mapper** | `repositorios/` | Repositórios convertem linhas ↔ entidades e concentram todo o SQL. |
+| **Injeção de dependência / raiz de composição** | `app.ts` | Todas as classes recebem as dependências no construtor; `criarApi` monta o grafo de objetos. |
+| **Monólito modular** | `server.ts` | Um processo serve API e SPA. |
+| **Validação na fronteira** | `validacao.ts` + `Controlador.validar()` | Toda entrada passa por um esquema Zod antes de chegar ao serviço. |
 
 ### 6.2 Criacionais
 
 | Padrão | Onde | Como aparece |
 | --- | --- | --- |
 | **Factory Method / Simple Factory** | `abrirBanco(url)` | Decide entre `abrirSqlite` e `abrirPostgres` (Supabase) e devolve sempre a interface `Banco`. |
-| **Funções fábrica de erro** | `http.ts` | `naoEncontrado()`, `requisicaoInvalida()`, `conflito()` criam `ErroHttp` com o status certo. |
-| **Factory de roteadores** | `rotas/*.ts` | `rotasX(banco)` cria e devolve um `Router` já ligado ao banco. |
+| **Métodos fábrica estáticos** | `Agendamento.agendar`, `Disponibilidade.nova`, `Bloqueio.novo`, `PedidoEspera.inscrever` | Criam a entidade já válida (fim calculado, expediente conferido, id gerado). |
+| **Hierarquia de erros** | `dominio/erros.ts` | `NaoEncontradoErro`, `RequisicaoInvalidaErro`, `ProibidoErro`, `ConflitoErro`, `HorarioIndisponivelErro` herdam de `ErroAplicacao` e carregam o status HTTP. |
+| **Factory de roteadores** | `Controlador.criarRouter()` | Cada controlador monta e devolve o próprio `Router`. |
 | **Singleton de módulo** | `lib/firebase.ts`, `CHAVES_GOOGLE` | Uma instância do Firebase e um cache de chaves por processo/aba. |
 
 ### 6.3 Estruturais
@@ -444,21 +625,23 @@ grava a auditoria com o `clinica_id` do agendamento, então continua compatível
 | **Adapter** | `banco/conexao.ts` | `better-sqlite3` (síncrono, `?`) e `pg` (assíncrono, `$1`) adaptados à mesma interface; `paraParametrosPostgres` traduz os parâmetros. |
 | **Decorator / Wrapper** | `rota(fn)` em `http.ts` | Envolve o handler async e encaminha a rejeição para `next()` (o Express 4 não faz isso sozinho). |
 | **Facade** | `src/lib/api.ts` | `api.get/post/put/patch/delete` escondem token, cabeçalhos, renovação em 401 e conversão de erro. |
-| **Data Mapper** | `deLinha` / `paraBanco` em `cadastros.ts` | Converte linhas (JSON em texto, 0/1, números) para o formato da API e vice-versa. |
+| **Data Mapper** | `paraEntidade` / `paraApi` / `paraBanco` nos repositórios | Converte linhas (JSON em texto, 0/1, números) em entidades, no formato da API e vice-versa. |
+| **Value Object** | `FaixaHorario`, `HorarioFuncionamento` | Objetos imutáveis comparados pelo valor, com as operações de horário. |
 | **Composite / Composição de componentes** | `ui/`, `layout/Estrutura` | Telas montadas por composição (`children`, props de renderização). |
 
 ### 6.4 Comportamentais
 
 | Padrão | Onde | Como aparece |
 | --- | --- | --- |
-| **Chain of Responsibility** | Middlewares Express | `express.json` → `exigirLogin` → rotas da conta → `exigirOrganizacao` → `limitarProfissional` → roteadores → 404 → `tratadorDeErros`. |
-| **Strategy** | `criarApi(banco, autenticacao)` | A estratégia de autenticação é trocável; os testes injetam um usuário fixo. |
-| **Unit of Work** | `banco.transacao(fn)` | Agrupa todas as escritas e a auditoria; `COMMIT` ou `ROLLBACK` juntos. |
-| **Template Method / CRUD genérico orientado a configuração** | `CADASTROS` + `registrar()` | O fluxo (listar, criar, editar, arquivar) é fixo; cada cadastro só informa tabela, colunas, esquema e sigla. |
+| **Chain of Responsibility** | Middlewares Express | `express.json` → `exigirLogin` → rotas da conta → `exigirOrganizacao` → `limitarProfissional` → controladores → 404 → `tratadorDeErros`. |
+| **Strategy** | `criarApi(banco, autenticacao, whatsapp)` | Autenticação e cliente do WhatsApp (`ClienteWhatsapp`) são trocáveis; os testes injetam versões falsas. |
+| **Unit of Work** | `Repositorios.transacao(fn)` | Entrega ao serviço repositórios ligados à mesma transação e clínica; escritas e auditoria têm `COMMIT` ou `ROLLBACK` juntos. |
+| **Template Method** | `CadastroServico` (ganchos `adicionaisAoCriar/Editar`, `acaoArquivar`), `CadastroRepositorio.paraEntidade`, `Controlador.registrar` | A classe base fixa o fluxo; as subclasses preenchem só o que muda. |
+| **Generics** | `CadastroRepositorio<T>`, `CadastroServico<T>`, `CadastroControlador<T>` | Uma implementação atende os quatro cadastros com tipagem própria. |
 | **Observer** | `onAuthStateChanged`, `popstate`, Context API | O app reage a mudanças de login e de URL; consumidores do contexto re-renderizam. |
-| **Guard / asserção de domínio** | `garantirSemChoque`, `garantirExpediente` | Lançam 409 e interrompem a transação quando uma regra é violada. |
+| **Guard / asserção de domínio** | `Local.garantirExpediente`, `AgendaDoProfissional.garantirAtende`, `AgendaServico.garantirSemChoque` | Lançam 409 e interrompem a transação quando uma regra é violada. |
 | **Retry** | `chamar()` em `api.ts` | Em 401, renova o token e repete a requisição uma vez. |
-| **Máquina de estados** | status do agendamento / WhatsApp | Estados fechados por `enum` no Zod e `CHECK` no banco; reativação exige horário livre. |
+| **Máquina de estados** | `Agendamento` | Transições feitas por métodos da entidade, que devolvem `Transicao`; reativação exige horário livre. Estados também fechados por `enum` no Zod e `CHECK` no banco. |
 
 ### 6.5 Concorrência e integridade
 
@@ -466,7 +649,7 @@ grava a auditoria com o `clinica_id` do agendamento, então continua compatível
 | --- | --- | --- |
 | **Fila / mutex com Promises** | `criarFila()` | Encadeia as transações de escrita do processo, uma de cada vez. |
 | **Bloqueio pessimista** | `BEGIN IMMEDIATE` (SQLite), `pg_advisory_xact_lock(4242)` (PostgreSQL) | Impede que duas instâncias reservem o mesmo horário ao mesmo tempo. |
-| **Verificar e gravar na mesma transação** | rotas de agendamento e de lista de espera | A checagem de choque e o `INSERT` ficam na mesma transação travada. |
+| **Verificar e gravar na mesma transação** | `AgendamentoServico`, `ListaEsperaServico` | A checagem de choque e o `INSERT` ficam na mesma transação travada. |
 | **Restrição de exclusão** | `EXCLUDE USING gist` (Supabase) | O banco recusa sobreposição mesmo se a gravação vier de fora do servidor; o erro `23P01` vira 409. |
 
 ### 6.6 Segurança e conformidade (LGPD)
@@ -474,9 +657,9 @@ grava a auditoria com o `clinica_id` do agendamento, então continua compatível
 | Padrão | Onde | Como aparece |
 | --- | --- | --- |
 | **Soft Delete** | `DELETE /api/{cadastro}/:id` | Marca `deleted_at`; consultas filtram `deleted_at IS NULL`. |
-| **Audit Log** | `auditoria.ts` | Toda escrita grava usuário, ação, entidade e detalhes, na mesma transação. |
-| **Isolamento por tenant** | `exigirOrganizacao` + filtro por `clinica_id` | Cada requisição só enxerga a clínica da organização escolhida; id alheio dá 404. |
-| **Controle de acesso por papel** | `exigirDono`, `limitarProfissional` | Convidar, trocar papel, remover e editar a organização só para o dono; o profissional só passa pela lista fechada de rotas. |
+| **Audit Log** | `AuditoriaRepositorio` | Toda escrita grava usuário, ação, entidade e detalhes, na mesma transação. |
+| **Isolamento por tenant** | `exigirOrganizacao` + `Repositorios.daClinica` | Cada requisição só enxerga a clínica da organização escolhida; id alheio dá 404. |
+| **Controle de acesso por papel** | `ProibidoErro` nos serviços de organização, `limitarProfissional` | Convidar, trocar papel, remover e editar a organização só para o dono; o profissional só passa pela lista fechada de rotas. |
 | **Tokens sem estado (JWT/JWKS)** | `auth.ts` | O servidor valida a assinatura com as chaves públicas do Google; não guarda sessão. |
 | **Consultas parametrizadas** | todo o acesso a dados | Valores sempre por `?`; nomes de tabela vêm só da configuração interna. |
 | **Row Level Security (negar tudo)** | `sqlExtrasSupabase()` | A API REST pública do Supabase não enxerga nenhuma tabela. |
@@ -500,8 +683,10 @@ grava a auditoria com o `clinica_id` do agendamento, então continua compatível
 | Arquivo | Tipo | O que cobre |
 | --- | --- | --- |
 | `tests/horarios.test.ts` | Unitário | Conversão de horas, sobreposição, expediente, intervalo e slots livres. |
-| `tests/organizacoes.test.ts` | Integração | Migração de banco antigo, primeiro acesso, nome único, convites e papéis, troca entre organizações e **isolamento** (listas, leitura e escrita por id, uso de cadastros alheios). |
-| `tests/whatsapp.test.ts` | Integração | Webhook da Meta (verificação, assinatura, respostas, entrega), envio e lembrete. |
+| `tests/dominio.test.ts` | Unitário | Classes do domínio sem banco: ciclo de vida do `Agendamento`, extras, vínculo do `Profissional`, conflito de `Disponibilidade`, `AgendaDoProfissional`, hierarquia de erros e `RelatorioDeOcupacao`. |
+| `tests/organizacoes.test.ts` | Integração | Migração de banco antigo, primeiro acesso, nome único, convites e papéis, papel profissional, troca entre organizações e **isolamento** (listas, leitura e escrita por id, uso de cadastros alheios). |
+| `tests/disponibilidade.test.ts` | Integração | RF04: disponibilidades, bloqueios e seus efeitos na agenda; isolamento entre organizações. |
+| `tests/whatsapp.test.ts` | Integração | WhatsApp Cloud API com cliente falso: envio, webhook, assinatura, entregas e lembrete. |
 | `tests/api.test.ts` | Integração | CRUD de cadastro, validação, disponibilidade e choque de horário, expediente e vínculo profissional–procedimento, procedimento extra, cancelamento pelo WhatsApp, lista de espera, busca e filtro de cadastros, relatório e auditoria, conversão de parâmetros para o PostgreSQL. |
 
 Os testes de API usam `tests/apoio.ts`: SQLite `:memory:`, uma organização "Clínica de Teste" com
@@ -509,7 +694,7 @@ dados de demonstração e um middleware de login que lê o e-mail do cabeçalho 
 simular várias contas). Essa troca só é possível porque `criarApi` recebe a autenticação como
 parâmetro (injeção de dependência).
 
-Com `TEST_SUPABASE_DB_URL`, `api.test.ts` e `organizacoes.test.ts` rodam contra um PostgreSQL (um
+Com `TEST_SUPABASE_DB_URL`, `api.test.ts`, `organizacoes.test.ts` e `disponibilidade.test.ts` rodam contra um PostgreSQL (um
 arquivo de cada vez) e `api.test.ts` ativa dois testes a mais:
 a restrição `EXCLUDE` recusando sobreposição e a RLS ligada em todas as tabelas. **As tabelas do
 AgendaFlex nesse banco são apagadas antes dos testes**, então use um banco descartável:
@@ -528,13 +713,15 @@ docker rm -f pg-teste
 ## 8. Convenções de código
 
 - **Idioma**: identificadores, mensagens e comentários em português.
-- **Nomes de funções**: verbos no infinitivo (`carregarRecursos`, `garantirSemChoque`, `formatarMoeda`).
-  O prefixo `garantir*` indica uma função que lança erro quando a regra falha.
+- **Classes**: `PascalCase`, com sufixo da camada (`AgendamentoRepositorio`, `AgendamentoServico`,
+  `AgendamentoControlador`); entidades sem sufixo (`Agendamento`). Um arquivo por classe principal.
+- **Métodos**: verbos no infinitivo (`carregarRecursos`, `garantirSemChoque`, `formatarMoeda`).
+  O prefixo `garantir*` indica um método que lança erro quando a regra falha.
 - **Componentes React**: `PascalCase` com sufixo `Pagina` para telas (`AgendaPagina`).
 - **Provedores e hooks**: `Provedor*` e `use*`.
 - **Ações de auditoria**: `MAIUSCULAS_COM_SUBLINHADO` no formato `ACAO_ENTIDADE`
   (`CRIACAO_LOCAL`, `STATUS_AGENDAMENTO_CANCELADO`).
-- **Erros**: o servidor lança `ErroHttp`; nunca responde erro manualmente dentro da rota.
+- **Erros**: o servidor lança subclasses de `ErroAplicacao`; nunca responde erro manualmente no controlador.
 - **Alias**: `@/` aponta para `src/` (configurado em `vite.config.ts` e `tsconfig.json`).
 - **Mensagens de erro**: escritas para o usuário final, pois aparecem direto nos `toast`s.
 

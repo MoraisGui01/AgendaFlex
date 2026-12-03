@@ -2,7 +2,7 @@ import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import type { Banco } from './banco/conexao.ts';
 import { FIREBASE_PROJECT_ID } from './config.ts';
-import { naoEncontrado, proibido, requisicaoInvalida, rota } from './http.ts';
+import { proibido, requisicaoInvalida, rota } from './http.ts';
 import { acessoDoEmail, type Papel } from './organizacoes.ts';
 
 export interface Usuario {
@@ -113,24 +113,10 @@ export const limitarProfissional: RequestHandler = (req, _res, next) => {
   return next();
 };
 
-/** Id do cadastro do profissional logado; 404 se o e-mail não estiver em nenhum profissional. */
-export function profissionalDe(req: Request): string {
-  const { profissionalId } = organizacaoDe(req);
-  if (!profissionalId) {
-    throw naoEncontrado('Seu cadastro de profissional não foi encontrado. Fale com o dono da organização.');
-  }
-  return profissionalId;
-}
-
 /** A organização da requisição (só existe depois de exigirOrganizacao). */
 export function organizacaoDe(req: Request): OrganizacaoAtual {
   if (!req.organizacao) throw new Error('Rota sem exigirOrganizacao.');
   return req.organizacao;
-}
-
-/** Só o dono da organização pode seguir. */
-export function exigirDono(req: Request): void {
-  if (organizacaoDe(req).papel !== 'dono') throw proibido('Só o dono da organização pode fazer isso.');
 }
 
 /** Nome exibido nos logs de auditoria: "Nome (email)" */

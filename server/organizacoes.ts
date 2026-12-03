@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { Banco } from './banco/conexao.ts';
-import { conflito, requisicaoInvalida } from './http.ts';
+import { conflito } from './http.ts';
 
 /**
  * Organização = tenant. Cada organização tem exatamente uma clínica (a chave dos dados: locais,
@@ -34,17 +34,6 @@ export function chaveDoNome(nome: string): string {
 export const normalizarEmail = (email: string) => email.trim().toLowerCase();
 
 /** Lança 409 se outra organização já usa esse nome. */
-/** Para dar o papel de profissional, o e-mail precisa estar num profissional da clínica. */
-export async function garantirProfissionalCadastrado(banco: Banco, clinicaId: string, email: string): Promise<void> {
-  const profissional = await banco.um(`SELECT id FROM profissionais WHERE clinica_id = ? AND email = ? AND deleted_at IS NULL`, [
-    clinicaId,
-    normalizarEmail(email),
-  ]);
-  if (!profissional) {
-    throw requisicaoInvalida('Para o papel de profissional, cadastre antes um profissional com esse e-mail.');
-  }
-}
-
 export async function garantirNomeLivre(banco: Banco, nome: string, ignorarId?: string): Promise<void> {
   const existente = await banco.um(`SELECT id FROM organizacoes WHERE nome_chave = ? AND id != ?`, [
     chaveDoNome(nome),
