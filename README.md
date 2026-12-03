@@ -15,6 +15,7 @@ pelo **WhatsApp** (Cloud API da Meta, com modo simulado), **relatórios** e **au
 | Relatórios | `/relatorios` | Ocupação diária, desfecho dos agendamentos, procedimentos mais procurados e log de auditoria |
 | Locais | `/admin/locais` | Salas com horário de funcionamento, intervalo e dias da semana |
 | Profissionais | `/admin/profissionais` | Profissionais, e-mail e procedimentos que cada um realiza |
+| Horários (RF04) | `/admin/horarios` | Disponibilidade semanal de cada profissional por local e bloqueios (férias, congressos, folgas) |
 | Clientes | `/admin/clientes` | Dados de contato e consentimento da LGPD |
 | Procedimentos | `/admin/procedimentos` | Duração, valor e orientações ao cliente |
 | Dados da organização | `/admin/organizacao` | Nome (único), nome e CNPJ da clínica |
@@ -51,6 +52,11 @@ pelo **WhatsApp** (Cloud API da Meta, com modo simulado), **relatórios** e **au
 - Um profissional não pode ter dois atendimentos ao mesmo tempo, e uma sala também não.
 - O horário precisa estar dentro do expediente do local, fora do intervalo e em um dia de funcionamento.
 - Só é possível agendar procedimentos vinculados ao profissional. Profissional sem vínculos atende todos.
+- Com disponibilidade cadastrada, o profissional só pode ser agendado nos dias, horários e locais dela.
+  Sem nenhuma disponibilidade, ele segue apenas o expediente do local.
+- Um profissional não pode ter duas disponibilidades sobrepostas (estar em dois locais ao mesmo tempo).
+- Nenhum horário é oferecido durante um bloqueio. Ao cadastrar um bloqueio, o sistema avisa quantos
+  agendamentos já existem no período para a recepção remarcar.
 - A tela de agendamento só mostra horários livres, de 30 em 30 minutos.
 - Um procedimento extra soma valor e tempo ao atendimento, desde que não invada o próximo horário.
 - Ao reativar um agendamento cancelado, o sistema confere se o horário continua livre.
@@ -210,7 +216,7 @@ fica no **modo simulado**: as mensagens só são registradas e o painel do Whats
 | `npm run build` | Gera o front-end em `dist/` |
 | `npm start` | Servidor (com `NODE_ENV=production`, serve o `dist/`) |
 | `npm test` | Testes das regras de horário e da API |
-| `npm run test:supabase` | Testes da API e das organizações num PostgreSQL/Supabase descartável (`TEST_SUPABASE_DB_URL`; as tabelas são apagadas) |
+| `npm run test:supabase` | Testes da API, das organizações e dos horários num PostgreSQL/Supabase descartável (`TEST_SUPABASE_DB_URL`; as tabelas são apagadas) |
 | `npm run demo -- "Nome" [--dono email]` | Dados de demonstração numa organização vazia (cria a organização com `--dono`) |
 | `npm run supabase:sql` | Gera `supabase/migrations/001_agendaflex.sql` a partir do esquema do servidor |
 | `npm run lint` | Verificação de tipos (TypeScript) |

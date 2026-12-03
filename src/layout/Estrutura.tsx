@@ -5,6 +5,7 @@ import {
   CalendarDays,
   ClipboardList,
   Landmark,
+  Clock,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -49,6 +50,7 @@ const MENU = [
     itens: [
       { caminho: '/admin/locais', rotulo: 'Locais', icone: Building2 },
       { caminho: '/admin/profissionais', rotulo: 'Profissionais', icone: UserRound },
+      { caminho: '/admin/horarios', rotulo: 'Horários', icone: Clock },
       { caminho: '/admin/clientes', rotulo: 'Clientes', icone: Users },
       { caminho: '/admin/procedimentos', rotulo: 'Procedimentos', icone: ClipboardList },
     ],

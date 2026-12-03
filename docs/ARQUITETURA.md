@@ -91,6 +91,7 @@ AgendaFlex/
 │   └── rotas/                   Um roteador Express por módulo funcional
 │       ├── cadastros.ts         CRUD genérico de locais, profissionais, clientes, procedimentos
 │       ├── agendamentos.ts      Disponibilidade, agendar, mudar status, procedimentos extras
+│       ├── disponibilidade.ts   Disponibilidade semanal e bloqueios dos profissionais (RF04)
 │       ├── listaEspera.ts       Lista de espera
 │       ├── organizacoes.ts      /auth/me, criar organização, dados da organização atual
 │       ├── equipe.ts            Convites, papéis e remoção de acesso
@@ -220,6 +221,10 @@ conta tem vínculo ativo (sem cabeçalho → 400; sem vínculo → 403 com `codi
 | GET · POST | `/api/agendamentos` | Lista com filtros / cria agendamento |
 | PATCH | `/api/agendamentos/:id/status` | `agendado`, `realizado`, `falta`, `cancelado` |
 | POST | `/api/agendamentos/:id/extras` | Procedimento extra (soma valor e duração) |
+| GET · POST | `/api/disponibilidades` | Disponibilidade semanal do profissional por local (RF04) |
+| PUT · DELETE | `/api/disponibilidades/:id` | Edita, ativa/inativa / arquiva |
+| GET · POST | `/api/bloqueios` | Bloqueios de período (`periodo=todos` inclui os passados); devolve `agendamentos_afetados` |
+| PUT · DELETE | `/api/bloqueios/:id` | Edita / arquiva |
 | GET · POST | `/api/lista-espera` | Lista / inscreve |
 | PATCH | `/api/lista-espera/:id/status` | `aguardando`, `atendido`, `cancelado` |
 | GET | `/api/whatsapp/status` | Modo real ou simulado |
@@ -287,6 +292,11 @@ erDiagram
   de status só aceita `realizado`/`falta` em atendimentos do próprio profissional e não cancelados.
   `PUT /meu-perfil` recusa e-mail, status e procedimentos. Sem cadastro ligado, as rotas respondem
   404 (falha fechada: o acesso não é ampliado).
+- **Disponibilidade e bloqueios (RF04).** As tabelas `disponibilidades` e `bloqueios` têm
+  `clinica_id` como as demais; as rotas filtram pela clínica da organização e conferem que
+  profissional e local são dela. `agendaDoProfissional(banco, clinicaId, …)` alimenta a
+  disponibilidade e `garantirAgendaDoProfissional` barra o agendamento fora da janela ou bloqueado.
+  O papel profissional não acessa essas rotas.
 - **WhatsApp.** O webhook da Meta não tem login nem organização: ele acha o agendamento pela mensagem
   citada ou pelo telefone, em todas as organizações, e usa o `clinica_id` do próprio agendamento. O
   número de WhatsApp é um só para todas as organizações (limitação conhecida, seção 9).

@@ -9,6 +9,7 @@ import { MeuCadastroPagina, MinhaAgendaPagina } from './paginas/AreaProfissional
 import { AtendimentoPagina } from './paginas/Atendimento';
 import { EquipePagina } from './paginas/Equipe';
 import { ClientesPagina, LocaisPagina, ProcedimentosPagina, ProfissionaisPagina } from './paginas/cadastros';
+import { HorariosPagina } from './paginas/Horarios';
 import { InicioPagina } from './paginas/Inicio';
 import { LoginPagina } from './paginas/Login';
 import { OrganizacaoPagina } from './paginas/Organizacao';
@@ -26,6 +27,7 @@ const PAGINAS: Record<string, ComponentType> = {
   '/admin/procedimentos': ProcedimentosPagina,
   '/admin/equipe': EquipePagina,
   '/admin/organizacao': OrganizacaoPagina,
+  '/admin/horarios': HorariosPagina,
 };
 
 // Papel profissional: só a própria agenda e o próprio cadastro (o servidor também bloqueia o resto)
