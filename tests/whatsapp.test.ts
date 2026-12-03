@@ -6,8 +6,10 @@ import { criarApi } from '../server/app.ts';
 import { abrirBancoMemoria } from '../server/banco/conexao.ts';
 import { criarEsquema } from '../server/banco/esquema.ts';
 import { popularSeVazio } from '../server/banco/semente.ts';
+import { MensagemConfirmacao } from '../server/dominio/MensagemConfirmacao.ts';
 import { chaveTelefone, type ClienteWhatsapp, normalizarTelefone } from '../server/whatsapp/cliente.ts';
-import { interpretarResposta } from '../server/whatsapp/fluxo.ts';
+
+const interpretarResposta = MensagemConfirmacao.interpretarResposta;
 
 // Integração com a WhatsApp Cloud API, com um cliente falso no lugar da Meta
 

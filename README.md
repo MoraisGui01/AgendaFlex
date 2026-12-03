@@ -55,22 +55,23 @@ pelo **WhatsApp** (Cloud API da Meta, com modo simulado), **relatórios** e **au
 ```text
 server.ts                 inicialização (banco, API, Vite ou arquivos do build)
 server/
-  app.ts                  monta a API Express
+  app.ts                  raiz de composição: liga repositórios, serviços e controladores
+  dominio/                entidades e objetos de valor (Agendamento, Local, Profissional, Disponibilidade…)
+  repositorios/           acesso a dados: todo o SQL, convertendo linhas em entidades
+  servicos/               casos de uso (agendar, cadastros, horários, WhatsApp, relatórios)
+  controladores/          rotas HTTP: validam a entrada e chamam os serviços
   config.ts               variáveis de ambiente
   auth.ts                 validação do login Google
-  horarios.ts             regras de horário (expediente, intervalo, horários livres)
-  agenda.ts               choques entre agendamentos e cadastros ativos
+  horarios.ts             cálculos de horário (expediente, intervalo, horários livres)
   validacao.ts            esquemas Zod
-  auditoria.ts            gravação do log de auditoria
   banco/                  conexão SQLite/PostgreSQL, tabelas e dados de demonstração
-  rotas/                  cadastros, agendamentos, lista de espera, WhatsApp (painel e webhook), relatórios e sessão
-  whatsapp/               cliente da WhatsApp Cloud API e regras da confirmação
+  whatsapp/               cliente da WhatsApp Cloud API
 src/
   paginas/                telas
   layout/                 menu lateral, cabeçalho e painel do WhatsApp
   ui/                     componentes visuais
   auth/  lib/             login, chamadas à API e formatação
-tests/                    testes das regras de horário e da API
+tests/                    testes do domínio, das regras de horário e da API
 scripts/                  gerador da migração do Supabase
 supabase/                 migração gerada (RLS + restrições) e webhook antigo do WhatsApp
 ```
