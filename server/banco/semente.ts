@@ -74,10 +74,22 @@ const MODELO_DIA = [
 // RF04: quando cada profissional atende em cada local. Carla e Diego ficam sem disponibilidade
 // cadastrada: atendem em todo o expediente do local.
 const DISPONIBILIDADES = [
-  { profissional: 'prof-ana', local: 'loc-centro-01', dias: [1, 2, 3, 4, 5], inicio: '08:00', fim: '12:00' },
-  { profissional: 'prof-ana', local: 'loc-centro-proc', dias: [1, 2, 3, 4, 5], inicio: '13:30', fim: '18:00' },
-  { profissional: 'prof-bruno', local: 'loc-centro-02', dias: [1, 2, 3, 4, 5], inicio: '09:00', fim: '17:00' },
+  { profissional: 'prof-ana', local: 'loc-centro-01', inicio: '08:00', fim: '12:00' },
+  { profissional: 'prof-ana', local: 'loc-centro-proc', inicio: '13:30', fim: '18:00' },
+  { profissional: 'prof-bruno', local: 'loc-centro-02', inicio: '09:00', fim: '17:00' },
 ];
+
+/** Datas de segunda a sexta do mês atual e do próximo (a demonstração já nasce com a agenda preenchida). */
+function diasUteisDoMesAtualEProximo(): string[] {
+  const hoje = new Date();
+  const datas: string[] = [];
+  for (let d = new Date(hoje.getFullYear(), hoje.getMonth(), 1); d < new Date(hoje.getFullYear(), hoje.getMonth() + 2, 1); d.setDate(d.getDate() + 1)) {
+    if (d.getDay() >= 1 && d.getDay() <= 5) {
+      datas.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+    }
+  }
+  return datas;
+}
 
 function dataLocal(deslocamentoDias: number): string {
   const d = new Date();
@@ -184,12 +196,13 @@ export async function popularDemonstracao(tx: Banco, clinicaId: string): Promise
     );
   }
 
-  // RF04: disponibilidades e um bloqueio de exemplo
+  // RF04: disponibilidades (dias úteis do mês atual e do próximo) e um bloqueio de exemplo
+  const datasDemo = JSON.stringify(diasUteisDoMesAtualEProximo());
   for (const [i, d] of DISPONIBILIDADES.entries()) {
     await tx.executar(
-      `INSERT INTO disponibilidades (id, clinica_id, profissional_id, local_id, dias, hora_inicio, hora_fim, status, created_at)
+      `INSERT INTO disponibilidades (id, clinica_id, profissional_id, local_id, datas, hora_inicio, hora_fim, status, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, 'ativo', ?)`,
-      [id(`disp-demo-${i + 1}`), clinicaId, id(d.profissional), id(d.local), JSON.stringify(d.dias), d.inicio, d.fim, agora],
+      [id(`disp-demo-${i + 1}`), clinicaId, id(d.profissional), id(d.local), datasDemo, d.inicio, d.fim, agora],
     );
   }
   await tx.executar(

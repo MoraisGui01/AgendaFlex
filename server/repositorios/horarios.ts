@@ -3,14 +3,15 @@ import { NaoEncontradoErro } from '../dominio/erros.ts';
 import { Bloqueio, type DadosDisponibilidade, Disponibilidade } from '../dominio/horarios.ts';
 import { Repositorio } from './Repositorio.ts';
 
-/** RF04: disponibilidade semanal dos profissionais. */
+/** RF04: datas e horários em que os profissionais atendem. */
 export class DisponibilidadeRepositorio extends Repositorio {
   private paraEntidade(l: Linha): Disponibilidade {
-    return new Disponibilidade(l.id, { ...(l as DadosDisponibilidade), dias: this.json<number[]>(l.dias, []) });
+    return new Disponibilidade(l.id, { ...(l as DadosDisponibilidade), datas: this.json<string[]>(l.datas, []) });
   }
 
   private paraApi(l: Linha): Linha {
-    return { ...l, dias: this.json<number[]>(l.dias, []) };
+    const { dias: _antiga, ...resto } = l;
+    return { ...resto, datas: this.json<string[]>(l.datas, []) };
   }
 
   private linha(id: string): Promise<Linha | undefined> {
@@ -64,17 +65,17 @@ export class DisponibilidadeRepositorio extends Repositorio {
 
   async inserir(d: Disponibilidade, agora: string): Promise<void> {
     await this.banco.executar(
-      `INSERT INTO disponibilidades (id, clinica_id, profissional_id, local_id, dias, hora_inicio, hora_fim, status, created_at)
+      `INSERT INTO disponibilidades (id, clinica_id, profissional_id, local_id, datas, hora_inicio, hora_fim, status, created_at)
        VALUES (${this.marcadores(9)})`,
-      [d.id, this.clinicaId, d.profissionalId, d.localId, JSON.stringify(d.dias), d.horaInicio, d.horaFim, d.status, agora],
+      [d.id, this.clinicaId, d.profissionalId, d.localId, JSON.stringify(d.datas), d.horaInicio, d.horaFim, d.status, agora],
     );
   }
 
   async salvar(d: Disponibilidade): Promise<void> {
     await this.banco.executar(
-      `UPDATE disponibilidades SET profissional_id = ?, local_id = ?, dias = ?, hora_inicio = ?, hora_fim = ?, status = ?
+      `UPDATE disponibilidades SET profissional_id = ?, local_id = ?, datas = ?, hora_inicio = ?, hora_fim = ?, status = ?
        WHERE id = ? AND clinica_id = ?`,
-      [d.profissionalId, d.localId, JSON.stringify(d.dias), d.horaInicio, d.horaFim, d.status, d.id, this.clinicaId],
+      [d.profissionalId, d.localId, JSON.stringify(d.datas), d.horaInicio, d.horaFim, d.status, d.id, this.clinicaId],
     );
   }
 

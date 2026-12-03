@@ -87,10 +87,13 @@ export class Local extends Cadastro {
    * Aviso (sem impedir) quando uma disponibilidade sai do expediente do local:
    * esses horários nunca ficarão livres.
    */
-  avisoParaDisponibilidade(dias: number[], faixa: Faixa): string | undefined {
-    const fechados = dias.filter((dia) => !this.horario.abreNo(dia)).map((dia) => NOMES_DOS_DIAS[dia]);
+  avisoParaDisponibilidade(datas: string[], faixa: Faixa): string | undefined {
+    const fechadas = datas.filter((data) => !this.horario.abreEm(data));
     const avisos: string[] = [];
-    if (fechados.length) avisos.push(`o local não abre ${fechados.join(', ')}`);
+    if (fechadas.length) {
+      const nomes = fechadas.map((data) => `${data.slice(8, 10)}/${data.slice(5, 7)} (${NOMES_DOS_DIAS[diaDaSemana(data)]})`);
+      avisos.push(`o local não abre em ${nomes.join(', ')}`);
+    }
     if (faixa.inicio < paraMinutos(this.horario.abertura) || faixa.fim > paraMinutos(this.horario.fechamento)) {
       avisos.push(`o local funciona das ${this.horario.abertura} às ${this.horario.fechamento}`);
     }

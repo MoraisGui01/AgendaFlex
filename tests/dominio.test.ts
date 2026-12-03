@@ -3,7 +3,8 @@ import { describe, it } from 'node:test';
 import { Agendamento } from '../server/dominio/Agendamento.ts';
 import { Cliente, HorarioFuncionamento, Local, Procedimento, Profissional } from '../server/dominio/cadastros.ts';
 import { ConflitoErro, ErroAplicacao, HorarioIndisponivelErro, RequisicaoInvalidaErro } from '../server/dominio/erros.ts';
-import { AgendaDoProfissional, Bloqueio, Disponibilidade } from '../server/dominio/horarios.ts';
+import { FaixaHorario } from '../server/dominio/Faixa.ts';
+import { AgendaDoProfissional, Bloqueio, Disponibilidade, resumirDatas } from '../server/dominio/horarios.ts';
 import { RelatorioDeOcupacao } from '../server/dominio/Relatorio.ts';
 
 // Regras do domínio testadas direto nas classes, sem banco nem HTTP
@@ -57,19 +58,38 @@ describe('Cadastros e horários', () => {
     assert.equal(new Profissional('p2', 'Dr. B', 'ativo', '', []).atende('outro'), true);
   });
 
-  it('disponibilidades do mesmo profissional não podem se sobrepor', () => {
-    const manha = Disponibilidade.nova({ profissional_id: 'prof', local_id: 'loc', dias: [1, 4], hora_inicio: '08:00', hora_fim: '12:00', status: 'ativo' });
-    const outra = Disponibilidade.nova({ profissional_id: 'prof', local_id: 'loc2', dias: [4], hora_inicio: '11:00', hora_fim: '15:00', status: 'ativo' });
-    assert.throws(() => outra.garantirSemConflitoCom([{ disponibilidade: manha, localNome: 'Consultório' }]), ConflitoErro);
+  it('disponibilidades do mesmo profissional não podem se sobrepor nas mesmas datas', () => {
+    const manha = Disponibilidade.nova({ profissional_id: 'prof', local_id: 'loc', datas: ['2026-12-07', QUINTA], hora_inicio: '08:00', hora_fim: '12:00', status: 'ativo' });
+    const outra = Disponibilidade.nova({ profissional_id: 'prof', local_id: 'loc2', datas: [QUINTA], hora_inicio: '11:00', hora_fim: '15:00', status: 'ativo' });
+    const conflito = () => outra.garantirSemConflitoCom([{ disponibilidade: manha, localNome: 'Consultório' }]);
+    assert.throws(conflito, ConflitoErro);
+    assert.throws(conflito, /Conflita.*Consultório, 10\/12/);
+    // Mesma faixa em outra data não conflita
+    const outroDia = outra.alterar({ datas: ['2026-12-11'] });
+    assert.doesNotThrow(() => outroDia.garantirSemConflitoCom([{ disponibilidade: manha, localNome: 'Consultório' }]));
   });
 
-  it('agenda do profissional respeita janelas e bloqueios', () => {
-    const manha = Disponibilidade.nova({ profissional_id: 'prof', local_id: 'loc', dias: [4], hora_inicio: '08:00', hora_fim: '12:00', status: 'ativo' });
+  it('datas repetidas são ignoradas e ficam em ordem', () => {
+    const d = Disponibilidade.nova({ profissional_id: 'prof', local_id: 'loc', datas: ['2026-12-15', '2026-12-03', '2026-12-15'], hora_inicio: '08:00', hora_fim: '12:00', status: 'ativo' });
+    assert.deepEqual(d.datas, ['2026-12-03', '2026-12-15']);
+    assert.equal(resumirDatas(d.datas), '03/12 e 15/12');
+  });
+
+  it('agenda do profissional respeita janelas, datas e bloqueios', () => {
+    const manha = Disponibilidade.nova({ profissional_id: 'prof', local_id: 'loc', datas: [QUINTA], hora_inicio: '08:00', hora_fim: '12:00', status: 'ativo' });
     const bloqueio = Bloqueio.novo({ profissional_id: 'prof', local_id: null, inicio: `${QUINTA}T10:00:00`, fim: `${QUINTA}T11:00:00`, motivo: 'Reunião' });
     const agenda = new AgendaDoProfissional(QUINTA, 'loc', [manha], [bloqueio]);
     assert.doesNotThrow(() => agenda.garantirAtende(agendar(`${QUINTA}T08:00`).faixa));
     assert.throws(() => agenda.garantirAtende(agendar(`${QUINTA}T10:30`).faixa), /bloqueado.*Reunião/);
     assert.throws(() => agenda.garantirAtende(agendar(`${QUINTA}T14:00`).faixa), /Fora da disponibilidade/);
+    // Na quinta seguinte (data não marcada) ele não atende
+    const semana = new AgendaDoProfissional('2026-12-17', 'loc', [manha], []);
+    assert.throws(() => semana.garantirAtende(agendar('2026-12-17T08:00').faixa), /não atende neste local nesta data/);
+  });
+
+  it('avisa quando a data marcada cai num dia em que o local está fechado', () => {
+    assert.match(local.avisoParaDisponibilidade(['2026-12-12'], FaixaHorario.deHoras('09:00', '11:00')) ?? '', /12\/12 \(sábado\)/);
+    assert.equal(local.avisoParaDisponibilidade([QUINTA], FaixaHorario.deHoras('09:00', '11:00')), undefined);
   });
 
   it('todos os erros do domínio carregam o status HTTP', () => {

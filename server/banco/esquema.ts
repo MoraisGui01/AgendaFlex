@@ -147,13 +147,13 @@ ${SQL_CLINICAS('clinicas')}
       created_at TEXT NOT NULL
     );
 
-    -- RF04: quando cada profissional atende em cada local (dias da semana + faixa de horário)
+    -- RF04: quando cada profissional atende em cada local (datas do calendário + faixa de horário)
     CREATE TABLE IF NOT EXISTS disponibilidades (
       id TEXT PRIMARY KEY,
       clinica_id TEXT NOT NULL REFERENCES clinicas(id),
       profissional_id TEXT NOT NULL REFERENCES profissionais(id),
       local_id TEXT NOT NULL REFERENCES locais(id),
-      dias TEXT NOT NULL DEFAULT '[]',
+      datas TEXT NOT NULL DEFAULT '[]',
       hora_inicio TEXT NOT NULL,
       hora_fim TEXT NOT NULL,
       ${status},
@@ -343,7 +343,38 @@ const MIGRACOES: Migracao[] = [
     id: '003_papel_profissional',
     executar: permitirPapelProfissional,
   },
+  {
+    // RF04: disponibilidade passa de dias da semana para datas do calendário (lista JSON de AAAA-MM-DD).
+    // A coluna antiga "dias" fica no banco, sem uso.
+    id: '004_disponibilidade_por_datas',
+    async executar(banco) {
+      await garantirColuna(banco, 'disponibilidades', 'datas', "TEXT NOT NULL DEFAULT '[]'");
+      await converterDiasDaSemanaEmDatas(banco);
+    },
+  },
 ];
+
+/**
+ * Registros antigos (dias da semana) viram as datas correspondentes do mês atual e do próximo,
+ * para a agenda não ficar vazia depois da atualização. Só mexe em quem ainda não tem datas.
+ */
+async function converterDiasDaSemanaEmDatas(banco: Banco): Promise<void> {
+  if (!(await colunaExiste(banco, 'disponibilidades', 'dias'))) return;
+  const antigas = await banco.todos<{ id: string; dias: string }>(
+    `SELECT id, dias FROM disponibilidades WHERE datas = '[]' AND dias <> '[]' AND deleted_at IS NULL`,
+  );
+  const hoje = new Date();
+  for (const { id, dias } of antigas) {
+    const semana: number[] = JSON.parse(dias);
+    const datas: string[] = [];
+    for (let d = new Date(hoje.getFullYear(), hoje.getMonth(), 1); d < new Date(hoje.getFullYear(), hoje.getMonth() + 2, 1); d.setDate(d.getDate() + 1)) {
+      if (semana.includes(d.getDay())) {
+        datas.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+      }
+    }
+    await banco.executar(`UPDATE disponibilidades SET datas = ? WHERE id = ?`, [JSON.stringify(datas), id]);
+  }
+}
 
 async function permitirPapelProfissional(banco: Banco): Promise<void> {
   if (banco.tipo === 'postgres') {
@@ -466,8 +497,7 @@ async function garantirColuna(banco: Banco, tabela: string, coluna: string, defi
     await banco.script(`ALTER TABLE ${tabela} ADD COLUMN IF NOT EXISTS ${coluna} ${definicao};`);
     return;
   }
-  const colunas = await banco.todos<{ name: string }>(`PRAGMA table_info(${tabela})`);
-  if (!colunas.some((c) => c.name === coluna)) {
+  if (!(await colunaExiste(banco, tabela, coluna))) {
     await banco.script(`ALTER TABLE ${tabela} ADD COLUMN ${coluna} ${definicao};`);
   }
 }

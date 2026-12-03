@@ -1,29 +1,29 @@
-import { diaDaSemana, type Faixa } from '../horarios.ts';
+import type { Faixa } from '../horarios.ts';
 import type { StatusCadastro } from './cadastros.ts';
-import { NOMES_DOS_DIAS } from './cadastros.ts';
 import { Entidade } from './Entidade.ts';
 import { ConflitoErro, HorarioIndisponivelErro, RequisicaoInvalidaErro } from './erros.ts';
 import { FaixaHorario } from './Faixa.ts';
 
 /**
- * RF04 — Gerenciar horários: disponibilidade semanal de cada profissional por local
+ * RF04 — Gerenciar horários: datas do mês em que cada profissional atende em cada local
  * e bloqueios de período (férias, congressos, folgas).
  */
 
 export interface DadosDisponibilidade {
   profissional_id: string;
   local_id: string;
-  dias: number[];
+  /** Datas do calendário (AAAA-MM-DD) em que o profissional atende. */
+  datas: string[];
   hora_inicio: string;
   hora_fim: string;
   status: StatusCadastro;
 }
 
-/** Dias da semana e faixa de horário em que um profissional atende num local. */
+/** Datas do calendário e faixa de horário em que um profissional atende num local. */
 export class Disponibilidade extends Entidade {
   readonly profissionalId: string;
   readonly localId: string;
-  readonly dias: number[];
+  readonly datas: string[];
   readonly horaInicio: string;
   readonly horaFim: string;
   readonly status: StatusCadastro;
@@ -32,7 +32,7 @@ export class Disponibilidade extends Entidade {
     super(id);
     this.profissionalId = dados.profissional_id;
     this.localId = dados.local_id;
-    this.dias = [...dados.dias].sort();
+    this.datas = [...new Set(dados.datas)].sort();
     this.horaInicio = dados.hora_inicio;
     this.horaFim = dados.hora_fim;
     this.status = dados.status;
@@ -54,22 +54,22 @@ export class Disponibilidade extends Entidade {
     return `${this.horaInicio}-${this.horaFim}`;
   }
 
-  atendeEm(localId: string, diaSemana: number): boolean {
-    return this.localId === localId && this.dias.includes(diaSemana);
+  atendeEm(localId: string, data: string): boolean {
+    return this.localId === localId && this.datas.includes(data);
   }
 
-  diasEmComum(outra: Disponibilidade): number[] {
-    return outra.dias.filter((dia) => this.dias.includes(dia));
+  datasEmComum(outra: Disponibilidade): string[] {
+    return outra.datas.filter((data) => this.datas.includes(data));
   }
 
   /** Um profissional não pode estar disponível em dois lugares ao mesmo tempo. */
   garantirSemConflitoCom(outras: Array<{ disponibilidade: Disponibilidade; localNome: string }>): void {
     for (const { disponibilidade: outra, localNome } of outras) {
       if (outra.igual(this) || !outra.ativa) continue;
-      const comuns = this.diasEmComum(outra);
+      const comuns = this.datasEmComum(outra);
       if (comuns.length && this.faixa.sobrepoe(outra.faixa)) {
         throw new ConflitoErro(
-          `Conflita com outra disponibilidade do profissional: ${localNome}, ${comuns.map((d) => NOMES_DOS_DIAS[d]).join(', ')}, ` +
+          `Conflita com outra disponibilidade do profissional: ${localNome}, ${resumirDatas(comuns)}, ` +
             `${outra.horaInicio}–${outra.horaFim}.`,
         );
       }
@@ -85,12 +85,19 @@ export class Disponibilidade extends Entidade {
     return {
       profissional_id: this.profissionalId,
       local_id: this.localId,
-      dias: this.dias,
+      datas: this.datas,
       hora_inicio: this.horaInicio,
       hora_fim: this.horaFim,
       status: this.status,
     };
   }
+}
+
+/** "03/12, 08/12 e 15/12" — até 6 datas; acima disso, "03/12, 08/12, … (+5)". */
+export function resumirDatas(datas: string[], limite = 6): string {
+  const curtas = datas.map((d) => `${d.slice(8, 10)}/${d.slice(5, 7)}`);
+  if (curtas.length > limite) return `${curtas.slice(0, limite).join(', ')}, … (+${curtas.length - limite})`;
+  return curtas.length > 1 ? `${curtas.slice(0, -1).join(', ')} e ${curtas.at(-1)}` : curtas.join('');
 }
 
 export interface DadosBloqueio {
@@ -156,8 +163,7 @@ export class AgendaDoProfissional {
     bloqueios: Bloqueio[],
   ) {
     const ativas = disponibilidades.filter((d) => d.ativa);
-    const semana = diaDaSemana(data);
-    this.janelas = ativas.length === 0 ? null : ativas.filter((d) => d.atendeEm(localId, semana)).map((d) => d.faixa);
+    this.janelas = ativas.length === 0 ? null : ativas.filter((d) => d.atendeEm(localId, data)).map((d) => d.faixa);
     this.bloqueios = bloqueios.map((b) => b.recorteNoDia(data));
   }
 
@@ -166,7 +172,7 @@ export class AgendaDoProfissional {
     if (this.janelas && !this.janelas.some((j) => faixa.contidaEm(j))) {
       throw new HorarioIndisponivelErro(
         this.janelas.length === 0
-          ? 'O profissional não atende neste local neste dia da semana.'
+          ? 'O profissional não atende neste local nesta data.'
           : 'Fora da disponibilidade do profissional neste local.',
       );
     }
@@ -178,7 +184,7 @@ export class AgendaDoProfissional {
 
   /** Explica à recepção por que o dia ficou sem horários livres. */
   motivoSemHorarios(): string {
-    if (this.janelas && this.janelas.length === 0) return 'O profissional não atende neste local nesse dia da semana.';
+    if (this.janelas && this.janelas.length === 0) return 'O profissional não atende neste local nesta data.';
     if (this.bloqueios.length > 0) {
       const motivo = this.bloqueios[0].motivo;
       return `Sem horários: o profissional tem bloqueio nesta data${motivo ? ` (${motivo})` : ''}.`;

@@ -5,7 +5,7 @@ import { RelogioDaClinica } from '../dominio/Relogio.ts';
 import type { Repositorios } from '../repositorios/Repositorios.ts';
 import type { Contexto } from './Contexto.ts';
 
-/** RF04 — disponibilidade semanal de cada profissional por local. */
+/** RF04 — datas do mês em que cada profissional atende em cada local. */
 export class DisponibilidadeServico {
   constructor(private readonly repos: Repositorios) {}
 
@@ -39,11 +39,11 @@ export class DisponibilidadeServico {
         acao: 'CRIACAO_DISPONIBILIDADE',
         entidade: 'disponibilidades',
         entidade_id: nova.id,
-        detalhes: { profissional: profissional.nome, local: local.nome, dias: dados.dias, horario: nova.descricaoHorario },
+        detalhes: { profissional: profissional.nome, local: local.nome, datas: nova.datas, horario: nova.descricaoHorario },
       });
     });
 
-    return { ...(await repos.disponibilidades.exibir(nova.id)), aviso: local.avisoParaDisponibilidade(nova.dias, nova.faixa) };
+    return { ...(await repos.disponibilidades.exibir(nova.id)), aviso: local.avisoParaDisponibilidade(nova.datas, nova.faixa) };
   }
 
   /** Edição completa ou só ativar/inativar (os dados já vêm mesclados com o registro atual). */
@@ -62,13 +62,13 @@ export class DisponibilidadeServico {
         entidade: 'disponibilidades',
         entidade_id: atual.id,
         detalhes: {
-          antes: { dias: atual.dias, horario: atual.descricaoHorario },
-          depois: { dias: alterada.dias, horario: alterada.descricaoHorario },
+          antes: { datas: atual.datas, horario: atual.descricaoHorario },
+          depois: { datas: alterada.datas, horario: alterada.descricaoHorario },
         },
       });
     });
 
-    return { ...(await repos.disponibilidades.exibir(atual.id)), aviso: local.avisoParaDisponibilidade(alterada.dias, alterada.faixa) };
+    return { ...(await repos.disponibilidades.exibir(atual.id)), aviso: local.avisoParaDisponibilidade(alterada.datas, alterada.faixa) };
   }
 
   async arquivar(ctx: Contexto, id: string) {

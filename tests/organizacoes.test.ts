@@ -58,7 +58,7 @@ describe(`Migração de um banco da versão anterior (${banco})`, () => {
 
     const migracoes = await antigo.todos(`SELECT id FROM migracoes ORDER BY id`);
     assert.deepEqual(migracoes.map((m) => m.id), [
-      '000_whatsapp_cloud_api', '001_organizacoes', '002_email_profissionais', '003_papel_profissional',
+      '000_whatsapp_cloud_api', '001_organizacoes', '002_email_profissionais', '003_papel_profissional', '004_disponibilidade_por_datas',
     ]);
     await antigo.um(`SELECT email FROM profissionais LIMIT 1`); // a coluna existe
     // O papel novo é aceito

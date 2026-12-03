@@ -136,13 +136,13 @@ CREATE TABLE IF NOT EXISTS lista_espera (
   created_at TEXT NOT NULL
 );
 
--- RF04: quando cada profissional atende em cada local (dias da semana + faixa de horário)
+-- RF04: quando cada profissional atende em cada local (datas do calendário + faixa de horário)
 CREATE TABLE IF NOT EXISTS disponibilidades (
   id TEXT PRIMARY KEY,
   clinica_id TEXT NOT NULL REFERENCES clinicas(id),
   profissional_id TEXT NOT NULL REFERENCES profissionais(id),
   local_id TEXT NOT NULL REFERENCES locais(id),
-  dias TEXT NOT NULL DEFAULT '[]',
+  datas TEXT NOT NULL DEFAULT '[]',
   hora_inicio TEXT NOT NULL,
   hora_fim TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'ativo' CHECK (status IN ('ativo', 'inativo')),

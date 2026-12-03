@@ -244,7 +244,7 @@ classDiagram
   class Local {
     +horario: HorarioFuncionamento
     +garantirExpediente(data, faixa)
-    +avisoParaDisponibilidade(dias, faixa)
+    +avisoParaDisponibilidade(datas, faixa)
   }
   class Profissional {
     +procedimentosVinculados: string[]
@@ -265,7 +265,7 @@ classDiagram
     +adicionarExtra(...) ExtraAtendimento
   }
   class Disponibilidade {
-    +atendeEm(localId, dia) boolean
+    +atendeEm(localId, data) boolean
     +garantirSemConflitoCom(outras)
   }
   class Bloqueio {

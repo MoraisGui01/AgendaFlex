@@ -10,6 +10,15 @@ let ambiente: Ambiente;
 let api: Ambiente['api'];
 let ids: Ambiente['ids'];
 const DIA = proximaQuinta();
+const SEXTA = somar(DIA, 1);
+const SEGUNDA = somar(DIA, 4);
+const SABADO = somar(DIA, 2);
+
+function somar(iso: string, dias: number): string {
+  const d = new Date(`${iso}T12:00:00`);
+  d.setDate(d.getDate() + dias);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 before(async () => {
   ambiente = await prepararAmbiente(await abrirBancoDeTeste(), criarClienteWhatsapp(configDoAmbiente({})));
@@ -38,7 +47,10 @@ describe('RF04 — Gerenciar horários', () => {
   it('lista a disponibilidade e o bloqueio de demonstração', async () => {
     const disp = await api.get('/api/disponibilidades').query({ profissional_id: ids['prof-ana'] }).expect(200);
     assert.equal(disp.body.length, 2);
-    assert.deepEqual(disp.body[0].dias, [1, 2, 3, 4, 5]);
+    // A demonstração marca os dias úteis do mês atual e do próximo
+    assert.ok(disp.body[0].datas.includes(DIA));
+    assert.ok(!disp.body[0].datas.includes(SABADO));
+    assert.equal(disp.body[0].dias, undefined);
     const bloq = await api.get('/api/bloqueios').expect(200);
     assert.ok(bloq.body.some((b: { motivo: string }) => /Congresso/.test(b.motivo)));
   });
@@ -63,21 +75,28 @@ describe('RF04 — Gerenciar horários', () => {
   it('impede disponibilidades sobrepostas do mesmo profissional', async () => {
     const r = await api
       .post('/api/disponibilidades')
-      .send({ profissional_id: ids['prof-ana'], local_id: ids['loc-centro-02'], dias: [4], hora_inicio: '11:00', hora_fim: '15:00' })
+      .send({ profissional_id: ids['prof-ana'], local_id: ids['loc-centro-02'], datas: [DIA], hora_inicio: '11:00', hora_fim: '15:00' })
       .expect(409);
     assert.match(r.body.error, /Conflita/);
+
+    // Numa data em que ela não atende no Centro, a mesma faixa é aceita
+    const fimDeSemana = await api
+      .post('/api/disponibilidades')
+      .send({ profissional_id: ids['prof-ana'], local_id: ids['loc-centro-02'], datas: [SABADO], hora_inicio: '11:00', hora_fim: '15:00' })
+      .expect(201);
+    await api.delete(`/api/disponibilidades/${fimDeSemana.body.id}`).expect(200);
   });
 
   it('cria, edita, inativa e remove uma disponibilidade', async () => {
     const criada = await api
       .post('/api/disponibilidades')
-      .send({ profissional_id: ids['prof-carla'], local_id: ids['loc-centro-proc'], dias: [1, 3], hora_inicio: '07:00', hora_fim: '12:00' })
+      .send({ profissional_id: ids['prof-carla'], local_id: ids['loc-centro-proc'], datas: [DIA, SEGUNDA], hora_inicio: '07:00', hora_fim: '12:00' })
       .expect(201);
     // O local só abre às 08:00: grava, mas avisa
     assert.match(criada.body.aviso, /08:00/);
 
-    const editada = await api.put(`/api/disponibilidades/${criada.body.id}`).send({ dias: [1, 3, 5], hora_inicio: '08:00' }).expect(200);
-    assert.deepEqual(editada.body.dias, [1, 3, 5]);
+    const editada = await api.put(`/api/disponibilidades/${criada.body.id}`).send({ datas: [DIA, SEXTA, SEGUNDA], hora_inicio: '08:00' }).expect(200);
+    assert.deepEqual(editada.body.datas, [DIA, SEXTA, SEGUNDA].sort());
     assert.equal(editada.body.aviso, undefined);
 
     await api.put(`/api/disponibilidades/${criada.body.id}`).send({ status: 'inativo' }).expect(200);
@@ -125,6 +144,31 @@ describe('RF04 — Gerenciar horários', () => {
     assert.match(r.body.motivo, /bloqueio.*Férias/);
   });
 
+  it('a agenda só abre nas datas marcadas', async () => {
+    const criada = await api
+      .post('/api/disponibilidades')
+      .send({ profissional_id: ids['prof-carla'], local_id: ids['loc-centro-proc'], datas: [SEXTA], hora_inicio: '08:00', hora_fim: '12:00' })
+      .expect(201);
+    // Carla passou a ter disponibilidade: atende na sexta marcada, mas não na quinta
+    const sexta = await api.get('/api/disponibilidade').query({ profissional_id: ids['prof-carla'], local_id: ids['loc-centro-proc'], procedimento_id: ids['proc-fisio'], data: SEXTA }).expect(200);
+    assert.ok(sexta.body.slots.length > 0);
+    const quinta = await api.get('/api/disponibilidade').query({ profissional_id: ids['prof-carla'], local_id: ids['loc-centro-proc'], procedimento_id: ids['proc-fisio'], data: DIA }).expect(200);
+    assert.equal(quinta.body.slots.length, 0);
+    await api.delete(`/api/disponibilidades/${criada.body.id}`).expect(200);
+  });
+
+  it('valida as datas da disponibilidade', async () => {
+    const vazia = await api
+      .post('/api/disponibilidades')
+      .send({ profissional_id: ids['prof-carla'], local_id: ids['loc-centro-proc'], datas: [], hora_inicio: '08:00', hora_fim: '12:00' })
+      .expect(400);
+    assert.match(vazia.body.error, /ao menos uma data/);
+    await api
+      .post('/api/disponibilidades')
+      .send({ profissional_id: ids['prof-carla'], local_id: ids['loc-centro-proc'], datas: ['2026-02-30'], hora_inicio: '08:00', hora_fim: '12:00' })
+      .expect(400);
+  });
+
   it('valida o período do bloqueio', async () => {
     await api
       .post('/api/bloqueios')
@@ -147,7 +191,7 @@ describe('RF04 — Gerenciar horários', () => {
     // Nem cadastrar usando profissional e local da organização de teste
     await outra
       .post('/api/disponibilidades')
-      .send({ profissional_id: ids['prof-carla'], local_id: ids['loc-centro-proc'], dias: [2], hora_inicio: '08:00', hora_fim: '10:00' })
+      .send({ profissional_id: ids['prof-carla'], local_id: ids['loc-centro-proc'], datas: [DIA], hora_inicio: '08:00', hora_fim: '10:00' })
       .expect(404);
     await outra.post('/api/bloqueios').send({ profissional_id: ids['prof-carla'], inicio: `${DIA}T08:00`, fim: `${DIA}T09:00` }).expect(404);
 

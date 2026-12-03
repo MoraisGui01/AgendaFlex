@@ -122,14 +122,15 @@ export interface MensagemWhatsapp {
   created_at: string;
 }
 
-/** RF04: dias e horário em que o profissional atende num local */
+/** RF04: datas do mês e horário em que o profissional atende num local */
 export interface Disponibilidade {
   id: string;
   profissional_id: string;
   profissional_nome: string;
   local_id: string;
   local_nome: string;
-  dias: number[];
+  /** AAAA-MM-DD, em ordem */
+  datas: string[];
   hora_inicio: string;
   hora_fim: string;
   status: StatusCadastro;

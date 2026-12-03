@@ -1,15 +1,15 @@
-import { Archive, CalendarOff, Clock, Pencil, Plus, Power } from 'lucide-react';
+import { Archive, CalendarOff, ChevronLeft, ChevronRight, Clock, Pencil, Plus, Power } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { toast } from 'sonner';
 import { api, mensagemDeErro } from '@/lib/api';
-import { DIAS_SEMANA, formatarData, formatarHora } from '@/lib/formato';
+import { DIAS_SEMANA, formatarData, formatarHora, hojeIso, paraIso } from '@/lib/formato';
 import { useDados } from '@/lib/useDados';
 import type { Bloqueio, Disponibilidade, Local, Profissional } from '@/tipos';
 import { AreaTexto, Botao, Campo, Carregando, Cartao, Entrada, Erro, Modal, Selecao, Selo, TituloCartao, Vazio } from '@/ui/componentes';
 
 /**
  * RF04 — Gerenciar horários.
- * Disponibilidade: em que dias e horários cada profissional atende em cada local.
+ * Disponibilidade: em que datas do mês e horários cada profissional atende em cada local.
  * Bloqueio: período em que o profissional não atende (férias, congresso, folga).
  * Profissional sem disponibilidade cadastrada atende em todo o expediente do local.
  */
@@ -49,6 +49,114 @@ function SelecaoProfissional({ cadastros, valor, aoMudar }: { cadastros: Cadastr
   );
 }
 
+/** "03/12, 08/12 e 15/12"; com muitas datas, as primeiras e o total. */
+function resumirDatas(datas: string[], limite = 6): string {
+  const curtas = datas.map((d) => `${d.slice(8, 10)}/${d.slice(5, 7)}`);
+  if (curtas.length > limite) return `${curtas.slice(0, limite).join(', ')}, … (+${curtas.length - limite})`;
+  return curtas.length > 1 ? `${curtas.slice(0, -1).join(', ')} e ${curtas.at(-1)}` : curtas.join('');
+}
+
+const NOME_DO_MES = (ano: number, mes: number) =>
+  new Date(ano, mes, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+
+// ---------------------------------------------------------------- Calendário de datas
+
+/**
+ * Calendário mensal: cada clique marca ou desmarca uma data.
+ * Dias em que o local não abre aparecem apagados (ainda podem ser marcados; a API avisa).
+ */
+function CalendarioDeDatas({
+  datas,
+  aoMudar,
+  diasDoLocal,
+}: {
+  datas: string[];
+  aoMudar: (datas: string[]) => void;
+  diasDoLocal: number[] | null;
+}) {
+  const inicial = datas[0] ?? hojeIso();
+  const [mes, setMes] = useState({ ano: Number(inicial.slice(0, 4)), mes: Number(inicial.slice(5, 7)) - 1 });
+  const hoje = hojeIso();
+  const selecionadas = new Set(datas);
+
+  const primeiro = new Date(mes.ano, mes.mes, 1);
+  const totalDias = new Date(mes.ano, mes.mes + 1, 0).getDate();
+  const doMes = Array.from({ length: totalDias }, (_, i) => paraIso(new Date(mes.ano, mes.mes, i + 1)));
+  const celulas: Array<string | null> = [...Array(primeiro.getDay()).fill(null), ...doMes];
+
+  const localAbre = (iso: string) => !diasDoLocal || diasDoLocal.includes(new Date(`${iso}T12:00:00`).getDay());
+  const mudarMes = (passo: number) => setMes(({ ano, mes: m }) => ({ ano: ano + Math.floor((m + passo) / 12), mes: (((m + passo) % 12) + 12) % 12 }));
+  const alternar = (iso: string) =>
+    aoMudar(selecionadas.has(iso) ? datas.filter((d) => d !== iso) : [...datas, iso].sort());
+
+  const marcadasNoMes = doMes.filter((d) => selecionadas.has(d)).length;
+  const marcarDiasDoLocal = () => {
+    const novas = doMes.filter((d) => d >= hoje && localAbre(d));
+    aoMudar([...new Set([...datas, ...novas])].sort());
+  };
+  const limparMes = () => aoMudar(datas.filter((d) => !doMes.includes(d)));
+
+  return (
+    <fieldset>
+      <legend className="mb-2 text-sm font-medium text-slate-700">Datas em que atende</legend>
+      <div className="rounded-lg border border-slate-200 p-3">
+        <div className="mb-2 flex items-center justify-between">
+          <button type="button" onClick={() => mudarMes(-1)} className="rounded-md p-1 text-slate-600 hover:bg-slate-100" aria-label="Mês anterior">
+            <ChevronLeft className="size-4" />
+          </button>
+          <span className="text-sm font-semibold capitalize text-slate-800">{NOME_DO_MES(mes.ano, mes.mes)}</span>
+          <button type="button" onClick={() => mudarMes(1)} className="rounded-md p-1 text-slate-600 hover:bg-slate-100" aria-label="Próximo mês">
+            <ChevronRight className="size-4" />
+          </button>
+        </div>
+        <div className="grid grid-cols-7 gap-1 text-center">
+          {DIAS_SEMANA.map((nome) => (
+            <span key={nome} className="py-1 text-xs font-medium text-slate-400">
+              {nome}
+            </span>
+          ))}
+          {celulas.map((iso, i) =>
+            iso === null ? (
+              <span key={`vazio-${i}`} />
+            ) : (
+              <button
+                key={iso}
+                type="button"
+                onClick={() => alternar(iso)}
+                aria-pressed={selecionadas.has(iso)}
+                aria-label={formatarData(iso)}
+                title={localAbre(iso) ? undefined : 'O local não abre neste dia'}
+                className={`h-9 rounded-md text-sm transition ${
+                  selecionadas.has(iso)
+                    ? 'bg-azul-600 font-semibold text-white hover:bg-azul-700'
+                    : localAbre(iso)
+                      ? 'text-slate-700 hover:bg-azul-50'
+                      : 'text-slate-300 hover:bg-slate-50'
+                } ${iso === hoje ? 'ring-1 ring-azul-500' : ''} ${iso < hoje && !selecionadas.has(iso) ? 'opacity-50' : ''}`}
+              >
+                {Number(iso.slice(8, 10))}
+              </button>
+            ),
+          )}
+        </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-slate-500">
+            {marcadasNoMes} neste mês · {datas.length} no total
+          </span>
+          <span className="flex gap-3">
+            <button type="button" onClick={marcarDiasDoLocal} className="font-medium text-azul-700 hover:underline">
+              Marcar dias de expediente
+            </button>
+            <button type="button" onClick={limparMes} className="font-medium text-slate-500 hover:underline">
+              Limpar mês
+            </button>
+          </span>
+        </div>
+      </div>
+    </fieldset>
+  );
+}
+
 // ---------------------------------------------------------------- Modal de disponibilidade
 
 function FormularioDisponibilidade({
@@ -67,20 +175,18 @@ function FormularioDisponibilidade({
   const [valores, setValores] = useState({
     profissional_id: item?.profissional_id ?? profissionalPadrao,
     local_id: item?.local_id ?? '',
-    dias: item?.dias ?? [1, 2, 3, 4, 5],
+    datas: item?.datas ?? ([] as string[]),
     hora_inicio: item?.hora_inicio ?? '08:00',
     hora_fim: item?.hora_fim ?? '12:00',
   });
   const [salvando, setSalvando] = useState(false);
   const alterar = <K extends keyof typeof valores>(campo: K, valor: (typeof valores)[K]) => setValores((v) => ({ ...v, [campo]: valor }));
-  const alternarDia = (dia: number) =>
-    alterar('dias', valores.dias.includes(dia) ? valores.dias.filter((d) => d !== dia) : [...valores.dias, dia].sort());
 
   const local = cadastros.locais.find((l) => l.id === valores.local_id);
 
   async function salvar(e: FormEvent) {
     e.preventDefault();
-    if (valores.dias.length === 0) return toast.error('Selecione ao menos um dia da semana.');
+    if (valores.datas.length === 0) return toast.error('Selecione ao menos uma data no calendário.');
     setSalvando(true);
     try {
       const r = item
@@ -101,7 +207,7 @@ function FormularioDisponibilidade({
       aberto
       aoFechar={aoFechar}
       titulo={item ? 'Editar disponibilidade' : 'Nova disponibilidade'}
-      descricao="Dias e horário em que o profissional atende neste local."
+      descricao="Clique nas datas do mês em que o profissional atende neste local."
     >
       <form onSubmit={salvar} className="grid gap-4">
         <SelecaoProfissional cadastros={cadastros} valor={valores.profissional_id} aoMudar={(v) => alterar('profissional_id', v)} />
@@ -121,24 +227,7 @@ function FormularioDisponibilidade({
             </span>
           )}
         </Campo>
-        <fieldset>
-          <legend className="mb-2 text-sm font-medium text-slate-700">Dias da semana</legend>
-          <div className="flex flex-wrap gap-2">
-            {DIAS_SEMANA.map((nome, dia) => (
-              <button
-                key={nome}
-                type="button"
-                onClick={() => alternarDia(dia)}
-                aria-pressed={valores.dias.includes(dia)}
-                className={`rounded-lg border px-3 py-1.5 text-sm ${
-                  valores.dias.includes(dia) ? 'border-azul-600 bg-azul-50 text-azul-700' : 'border-slate-300 text-slate-500'
-                }`}
-              >
-                {nome}
-              </button>
-            ))}
-          </div>
-        </fieldset>
+        <CalendarioDeDatas datas={valores.datas} aoMudar={(datas) => alterar('datas', datas)} diasDoLocal={local?.horario_func.dias ?? null} />
         <div className="grid grid-cols-2 gap-4">
           <Campo rotulo="Horário inicial">
             <Entrada type="time" required value={valores.hora_inicio} onChange={(e) => alterar('hora_inicio', e.target.value)} />
@@ -305,7 +394,7 @@ export function HorariosPagina() {
       <Cartao>
         <TituloCartao
           titulo="Horários dos profissionais"
-          descricao="Disponibilidade semanal por local e bloqueios de agenda. A tela de agendamento só oferece horários dentro da disponibilidade e fora dos bloqueios."
+          descricao="Datas de atendimento por local e bloqueios de agenda. A tela de agendamento só oferece horários dentro da disponibilidade e fora dos bloqueios."
         />
         <div className="flex flex-wrap items-center gap-3 px-5 py-3">
           <Selecao className="w-72" value={profissional} onChange={(e) => setProfissional(e.target.value)} aria-label="Filtrar por profissional">
@@ -329,7 +418,7 @@ export function HorariosPagina() {
       <Cartao>
         <TituloCartao
           titulo="Disponibilidade"
-          descricao="Dias e horários de atendimento de cada profissional em cada local."
+          descricao="Datas do mês e horários de atendimento de cada profissional em cada local."
           acoes={
             <Botao onClick={() => setDisponibilidadeEditada(null)} disabled={!cadastros}>
               <Plus className="size-4" /> Nova disponibilidade
@@ -339,7 +428,7 @@ export function HorariosPagina() {
         {carregando && !dados ? (
           <Carregando />
         ) : dados?.disponibilidades.length === 0 ? (
-          <Vazio icone={<Clock className="size-8" />} titulo="Nenhuma disponibilidade cadastrada" texto="Cadastre os dias e horários em que o profissional atende." />
+          <Vazio icone={<Clock className="size-8" />} titulo="Nenhuma disponibilidade cadastrada" texto="Cadastre as datas e horários em que o profissional atende." />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -347,7 +436,7 @@ export function HorariosPagina() {
                 <tr>
                   <th className="px-5 py-3 font-medium">Profissional</th>
                   <th className="px-5 py-3 font-medium">Local</th>
-                  <th className="px-5 py-3 font-medium">Dias</th>
+                  <th className="px-5 py-3 font-medium">Datas</th>
                   <th className="px-5 py-3 font-medium">Horário</th>
                   <th className="px-5 py-3 font-medium">Status</th>
                   <th className="px-5 py-3 text-right font-medium">Ações</th>
@@ -358,7 +447,9 @@ export function HorariosPagina() {
                   <tr key={d.id} className="hover:bg-slate-50/60">
                     <td className="px-5 py-3 font-medium text-slate-900">{d.profissional_nome}</td>
                     <td className="px-5 py-3">{d.local_nome}</td>
-                    <td className="px-5 py-3">{d.dias.map((dia) => DIAS_SEMANA[dia]).join(', ')}</td>
+                    <td className="px-5 py-3" title={d.datas.map(formatarData).join(', ')}>
+                      {resumirDatas(d.datas)}
+                    </td>
                     <td className="px-5 py-3 tabular-nums">
                       {d.hora_inicio}–{d.hora_fim}
                     </td>

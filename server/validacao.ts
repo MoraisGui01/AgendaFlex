@@ -75,12 +75,12 @@ export const novoAgendamentoSchema = z.object({
   observacoes: z.string().default(''),
 });
 
-// RF04: disponibilidade semanal do profissional em um local
+// RF04: datas do mês em que o profissional atende em um local
 export const disponibilidadeSchema = z
   .object({
     profissional_id: z.string().min(1, 'Selecione o profissional.'),
     local_id: z.string().min(1, 'Selecione o local.'),
-    dias: z.array(z.number().int().min(0).max(6)).min(1, 'Selecione ao menos um dia da semana.'),
+    datas: z.array(data('Data inválida (use AAAA-MM-DD).')).min(1, 'Selecione ao menos uma data no calendário.'),
     hora_inicio: hora,
     hora_fim: hora,
     status: status.default('ativo'),

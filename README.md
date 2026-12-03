@@ -15,7 +15,7 @@ pelo **WhatsApp** (Cloud API da Meta, com modo simulado), **relatórios** e **au
 | Relatórios | `/relatorios` | Ocupação diária, desfecho dos agendamentos, procedimentos mais procurados e log de auditoria |
 | Locais | `/admin/locais` | Salas com horário de funcionamento, intervalo e dias da semana |
 | Profissionais | `/admin/profissionais` | Profissionais, e-mail e procedimentos que cada um realiza |
-| Horários (RF04) | `/admin/horarios` | Disponibilidade semanal de cada profissional por local e bloqueios (férias, congressos, folgas) |
+| Horários (RF04) | `/admin/horarios` | Datas do mês (calendário) em que cada profissional atende em cada local e bloqueios (férias, congressos, folgas) |
 | Clientes | `/admin/clientes` | Dados de contato e consentimento da LGPD |
 | Procedimentos | `/admin/procedimentos` | Duração, valor e orientações ao cliente |
 | Dados da organização | `/admin/organizacao` | Nome (único), nome e CNPJ da clínica |
