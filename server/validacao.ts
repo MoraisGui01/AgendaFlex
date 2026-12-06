@@ -13,7 +13,7 @@ export const horarioFuncionamentoSchema = z
     fechamento: hora,
     intervalo_inicio: hora.optional(),
     intervalo_fim: hora.optional(),
-    dias: z.array(z.number().int().min(0).max(6)).min(1, 'Selecione ao menos um dia de funcionamento.'),
+    dias: z.array(z.number().int().min(0).max(6)).optional(),
   })
   .refine((h) => paraMinutos(h.fechamento) > paraMinutos(h.abertura), {
     message: 'O fechamento deve ser depois da abertura.',
