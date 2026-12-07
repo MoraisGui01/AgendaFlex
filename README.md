@@ -1,5 +1,7 @@
 # AgendaFlex
 
+**Acesse o sistema:** https://agendaflex.ai.studio
+
 Sistema web **multi-organização** de gestão de clínicas: cada organização tem a própria clínica,
 equipe e dados — cadastro de **locais, profissionais, clientes e procedimentos**,
 **agenda sem conflitos de horário**, controle do **atendimento**, **lista de espera**, confirmação
